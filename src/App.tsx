@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { checkDevices, copy, loadData, saveData, type Data, type Device, type Status } from "./api";
 import { clock, fullAddress, orderText } from "./order";
 import DeviceDialog from "./DeviceDialog";
+import SearchDialog from "./SearchDialog";
 import Welcome from "./Welcome";
 
 const EVERY = 60_000;
@@ -17,6 +18,7 @@ export default function App() {
   const [copied, setCopied] = useState("");
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<Device | "new" | null>(null);
+  const [searching, setSearching] = useState(false);
   const devicesRef = useRef<Device[]>([]);
   const run = useRef(0);
 
@@ -101,6 +103,10 @@ export default function App() {
     setData((x) => x && { ...x, devices: x.devices.some((y) => y.id === d.id) ? x.devices.map((y) => (y.id === d.id ? d : y)) : [...x.devices, d] });
     setDialog(null);
   }
+  function addDevices(added: Device[]) {
+    setData((x) => x && { ...x, devices: [...x.devices, ...added] });
+    setSearching(false);
+  }
   function deleteDevice(id: string) {
     setData((x) => x && { ...x, devices: x.devices.filter((d) => d.id !== id) });
     setDialog(null);
@@ -110,11 +116,14 @@ export default function App() {
     <div className="app">
       <header>
         <strong>Visual Connect</strong>
-        {devices.length > 0 && <button onClick={() => setDialog("new")}>Gerät hinzufügen</button>}
+        {devices.length > 0 && <div className="row">
+          <button onClick={() => setSearching(true)}>Computer suchen</button>
+          <button onClick={() => setDialog("new")}>Selbst eingeben</button>
+        </div>}
       </header>
 
       {devices.length === 0 ? (
-        <Welcome onAdd={(d) => setData({ ...data, devices: d })} onManual={() => setDialog("new")} />
+        <Welcome onAdd={addDevices} onManual={() => setDialog("new")} />
       ) : (
         <div className="split">
           <main>
@@ -189,6 +198,8 @@ export default function App() {
         </div>
       )}
       {notice && <div className="notice" role="alert"><span>{notice}</span><button onClick={() => setNotice("")}>Schliessen</button></div>}
+      {searching && <SearchDialog known={devices.map((d) => d.host)} onAdd={addDevices}
+        onManual={() => { setSearching(false); setDialog("new"); }} onClose={() => setSearching(false)} />}
       {dialog && <DeviceDialog device={dialog === "new" ? null : dialog} onSave={saveDevice} onDelete={deleteDevice} onClose={() => setDialog(null)} />}
     </div>
   );

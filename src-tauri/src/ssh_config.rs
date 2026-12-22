@@ -1,8 +1,7 @@
 //! Liest Geräte aus ~/.ssh/config. Unterstützt Host, HostName, User und Port.
 //! Include- und Match-Blöcke werden noch nicht ausgewertet.
-use serde::Serialize;
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Found {
     pub name: String,
     pub host: String,

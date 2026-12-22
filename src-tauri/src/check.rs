@@ -74,7 +74,7 @@ pub fn check(host: &str, port: u16) -> (Status, Option<&'static str>) {
 }
 
 /// Ein SSH-Server stellt sich mit einer Zeile wie «SSH-2.0-OpenSSH_9.6p1 Ubuntu» vor.
-fn read_banner(mut stream: TcpStream) -> String {
+pub fn read_banner(mut stream: TcpStream) -> String {
     let _ = stream.set_read_timeout(Some(TIMEOUT));
     let mut data = Vec::new();
     let mut buf = [0u8; 256];
@@ -91,7 +91,7 @@ fn read_banner(mut stream: TcpStream) -> String {
     String::from_utf8_lossy(&data).into_owned()
 }
 
-fn guess_os(banner: &str) -> Option<&'static str> {
+pub fn guess_os(banner: &str) -> Option<&'static str> {
     [
         ("Windows", "Windows"),
         ("Ubuntu", "Ubuntu Linux"),

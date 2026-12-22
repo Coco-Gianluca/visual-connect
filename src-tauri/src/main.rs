@@ -1,11 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod check;
+mod scan;
 mod ssh_config;
 mod store;
 
 use check::{CheckResult, Target};
-use ssh_config::Found;
+use scan::SearchResult;
 use store::Data;
 
 /// Prüft alle Geräte gleichzeitig. Jedes Gerät bekommt immer ein Ergebnis.
@@ -14,10 +15,10 @@ fn check_devices(targets: Vec<Target>) -> Vec<CheckResult> {
     check::check_all(&targets)
 }
 
-/// Liest die auf diesem Computer gespeicherten SSH-Verbindungen. Ändert nichts daran.
+/// Sucht im Heimnetz und in den gespeicherten SSH-Verbindungen. Ändert nichts daran.
 #[tauri::command(async)]
-fn find_saved_connections() -> Vec<Found> {
-    ssh_config::read_default()
+fn search_computers(known_hosts: Vec<String>) -> SearchResult {
+    scan::search(&known_hosts)
 }
 
 #[tauri::command(async)]
@@ -35,7 +36,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .invoke_handler(tauri::generate_handler![
             check_devices,
-            find_saved_connections,
+            search_computers,
             load_data,
             save_data
         ])

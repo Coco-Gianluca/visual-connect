@@ -18,7 +18,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, os: windows-latest, args: "" }
-          - { name: macOS, os: macos-latest, args: "--target universal-apple-darwin" }
+          - { name: macOS, os: macos-15-intel, args: "--target universal-apple-darwin" }
           - { name: Linux, os: ubuntu-22.04, args: "" }
     steps:
       - uses: actions/checkout@v7
