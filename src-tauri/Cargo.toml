@@ -1,6 +1,6 @@
 [package]
 name = "visual-connect"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 
 [build-dependencies]
@@ -13,3 +13,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 if-addrs = "0.16"
 dns-lookup = "4"
+russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
+russh-sftp = "4"
+tokio = { version = "1", features = ["fs", "io-util", "sync", "time", "net", "rt-multi-thread", "macros"] }
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = "3"

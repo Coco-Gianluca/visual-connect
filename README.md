@@ -11,20 +11,20 @@ A simple desktop app for Windows, macOS and Linux that shows which of your compu
 - **Copy the exact address** of any device with one click.
 - **Write instructions for your AI agent.** Pick the devices, type the program to install and copy the finished text. It is plain text, so it works with any agent. The selected devices are checked again right before copying.
 - **Find computers on your home network.** The app looks for devices where SSH answers. It only reads the server's greeting and never tries to log in.
+- **Transfer files and folders** in both directions over SFTP, with progress and cancel. Existing files are only replaced after you confirm.
+- **Sign in simply.** The app uses your existing SSH keys. If none fits, you enter the password once, and the app can set up its own key so you do not need it again.
 - **Import existing connections** from `~/.ssh/config`. The file is only read, never changed.
 
-"Online" means that an SSH server answers. The app does not log in yet.
+"Online" means that an SSH server answers. The app only logs in when you open a device under files.
 
 ## Planned
 
-- File transfer between computers
-- Guided login and SSH key setup
 - Restart, shut down and a simple terminal
 - Automatic updates
 
 ## Privacy
 
-Your device list stays on your computer. The app does not store passwords and sends no data to any online service. It contacts the devices you add. Only when you start a search does it also contact the other addresses in your private home network (port 22).
+Your device list stays on your computer. The app does not store passwords, remembers the identity of each computer and warns you if it changes. The private SSH key it creates never leaves your computer. The app sends no data to any online service. It contacts the devices you add. Only when you start a search does it also contact the other addresses in your private home network (port 22).
 
 ## Development
 
@@ -36,5 +36,7 @@ npm run tauri dev      # run the app
 npm run tauri build    # create an installer for your system
 cd src-tauri && cargo test
 ```
+
+The login and file transfer test needs a real SSH server and is described in `src-tauri/src/live_tests.rs`.
 
 Built with Tauri 2, Rust, React and TypeScript.

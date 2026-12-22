@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { checkDevices, copy, loadData, saveData, type Data, type Device, type Status } from "./api";
 import { clock, fullAddress, orderText } from "./order";
+import FilesView from "./FilesView";
 import DeviceDialog from "./DeviceDialog";
 import SearchDialog from "./SearchDialog";
 import Welcome from "./Welcome";
@@ -19,6 +20,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<Device | "new" | null>(null);
   const [searching, setSearching] = useState(false);
+  const [view, setView] = useState<"devices" | "files">("devices");
   const devicesRef = useRef<Device[]>([]);
   const run = useRef(0);
 
@@ -116,7 +118,11 @@ export default function App() {
     <div className="app">
       <header>
         <strong>Visual Connect</strong>
-        {devices.length > 0 && <div className="row">
+        {devices.length > 0 && <nav aria-label="Ansichten">
+          <button aria-pressed={view === "devices"} onClick={() => setView("devices")}>Geräte</button>
+          <button aria-pressed={view === "files"} onClick={() => setView("files")}>Dateien</button>
+        </nav>}
+        {devices.length > 0 && view === "devices" && <div className="row">
           <button onClick={() => setSearching(true)}>Computer suchen</button>
           <button onClick={() => setDialog("new")}>Selbst eingeben</button>
         </div>}
@@ -124,8 +130,10 @@ export default function App() {
 
       {devices.length === 0 ? (
         <Welcome onAdd={addDevices} onManual={() => setDialog("new")} />
-      ) : (
-        <div className="split">
+      ) : (<>
+        {/* Bleibt im Hintergrund bestehen, damit eine Übertragung beim Wechseln weiterläuft. */}
+        <FilesView hidden={view !== "files"} online={online} onUser={saveDevice} />
+        <div className="split" hidden={view !== "devices"}>
           <main>
             <div className="title">
               <div>
@@ -196,7 +204,7 @@ export default function App() {
             </button>
           </aside>
         </div>
-      )}
+      </>)}
       {notice && <div className="notice" role="alert"><span>{notice}</span><button onClick={() => setNotice("")}>Schliessen</button></div>}
       {searching && <SearchDialog known={devices.map((d) => d.host)} onAdd={addDevices}
         onManual={() => { setSearching(false); setDialog("new"); }} onClose={() => setSearching(false)} />}
