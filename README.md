@@ -41,6 +41,6 @@ The login and file transfer test needs a real SSH server and is described in `sr
 
 ### Releasing
 
-Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then push a matching tag such as `v0.4.0`. GitHub builds all systems into a draft release. Users get the update once the draft is published.
+Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then start the **Release** workflow under Actions, or push a matching tag such as `v0.4.0`. GitHub builds all systems into a draft release. Users get the update once the draft is published.
 
 Built with Tauri 2, Rust, React and TypeScript.
