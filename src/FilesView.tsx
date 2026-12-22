@@ -6,7 +6,7 @@ import {
 
 type Side = "local" | "remote";
 type State = { kind: "idle" } | { kind: "connecting" } | { kind: "error"; text: string } | Outcome;
-interface Props { hidden: boolean; online: Device[]; onUser: (d: Device) => void }
+interface Props { hidden: boolean; online: Device[]; onUser: (d: Device) => void; onBusy: (busy: boolean) => void }
 
 export function size(bytes: number) {
   const units = ["Bytes", "KB", "MB", "GB", "TB"];
@@ -16,7 +16,7 @@ export function size(bytes: number) {
 }
 const count = (n: number) => (n === 1 ? "1 Datei" : `${n} Dateien`);
 
-export default function FilesView({ hidden, online, onUser }: Props) {
+export default function FilesView({ hidden, online, onUser, onBusy }: Props) {
   const [device, setDevice] = useState<Device | null>(null);
   const [state, setState] = useState<State>({ kind: "idle" });
   const [lists, setLists] = useState<Record<Side, Listing | null>>({ local: null, remote: null });
@@ -43,6 +43,7 @@ export default function FilesView({ hidden, online, onUser }: Props) {
       if (mine === steps.current[side]) setPaneError((x) => ({ ...x, [side]: String(e) }));
     }
   }
+  useEffect(() => { onBusy(busy); }, [busy, onBusy]);
   useEffect(() => { browse("local", "", null); }, []);
 
   /** Gibt zurück, ob die Verbindung steht. */

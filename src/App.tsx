@@ -3,6 +3,7 @@ import { checkDevices, copy, loadData, saveData, type Data, type Device, type St
 import { clock, fullAddress, orderText } from "./order";
 import FilesView from "./FilesView";
 import DeviceDialog from "./DeviceDialog";
+import Updates from "./Updates";
 import SearchDialog from "./SearchDialog";
 import Welcome from "./Welcome";
 
@@ -20,6 +21,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [dialog, setDialog] = useState<Device | "new" | null>(null);
   const [searching, setSearching] = useState(false);
+  const [transferring, setTransferring] = useState(false);
   const [view, setView] = useState<"devices" | "files">("devices");
   const devicesRef = useRef<Device[]>([]);
   const run = useRef(0);
@@ -128,11 +130,13 @@ export default function App() {
         </div>}
       </header>
 
+      <Updates blocked={transferring} />
+
       {devices.length === 0 ? (
         <Welcome onAdd={addDevices} onManual={() => setDialog("new")} />
       ) : (<>
         {/* Bleibt im Hintergrund bestehen, damit eine Übertragung beim Wechseln weiterläuft. */}
-        <FilesView hidden={view !== "files"} online={online} onUser={saveDevice} />
+        <FilesView hidden={view !== "files"} online={online} onUser={saveDevice} onBusy={setTransferring} />
         <div className="split" hidden={view !== "devices"}>
           <main>
             <div className="title">
