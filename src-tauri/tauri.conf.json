@@ -41,7 +41,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDgwNTNDQ0Q4NTNFNjU0MDMKUldRRFZPWlQyTXhUZ056UkFUek9UbkozdUJQNWZFa01xVWl6ZWZUZTFWWnZXU2NWK0FUNEJQaS8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJFNzAzMzczNUE0RUExN0UKUldSK29VNWFjek53THFwcDhhZGNlb0UvdVlPcVVpNDAwNHpXMnZFeFZIOFZGb21lYkN0RXg4WWEK",
       "endpoints": [
         "https://github.com/Coco-Gianluca/visual-connect/releases/latest/download/latest.json"
       ],
