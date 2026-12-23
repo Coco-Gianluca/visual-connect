@@ -12,6 +12,8 @@ mod session;
 mod ssh_config;
 mod store;
 mod system;
+#[cfg(test)]
+mod system_tests;
 
 use check::{CheckResult, Target};
 use files::{Found, Hit, Listing, Order, Progress, Query, Report};
