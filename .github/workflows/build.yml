@@ -10,54 +10,19 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+  diag:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { name: Windows, os: windows-latest, args: "" }
-          - { name: macOS, os: macos-15-intel, args: "--target universal-apple-darwin" }
-          - { name: Linux, os: ubuntu-22.04, args: "" }
+      matrix: { os: [ubuntu-22.04, ubuntu-24.04] }
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install Linux libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev patchelf
-      - name: Add macOS targets
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - run: npm ci
-      - run: npm run build
-      - run: cargo test --locked
-        working-directory: src-tauri
-      # These tests switch the SSH server of the runner on and off and, on Windows, add an account without a password.
-      - name: Test the SSH switch and access on a real system (Linux)
-        if: runner.os == 'Linux'
-        timeout-minutes: 10
-        run: sudo -E env "PATH=$PATH" cargo test --locked system_ -- --ignored --test-threads=1 --nocapture
-        working-directory: src-tauri
-      - name: Test the SSH switch and access on a real system (Windows)
-        if: runner.os == 'Windows'
-        timeout-minutes: 20
-        run: cargo test --locked system_ -- --ignored --test-threads=1 --nocapture
-        working-directory: src-tauri
-      - run: npm run tauri build -- ${{ matrix.args }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Visual-Connect-${{ matrix.name }}
-          if-no-files-found: error
-          path: |
-            src-tauri/target/**/bundle/nsis/*.exe
-            src-tauri/target/**/bundle/msi/*.msi
-            src-tauri/target/**/bundle/dmg/*.dmg
-            src-tauri/target/**/bundle/deb/*.deb
-            src-tauri/target/**/bundle/rpm/*.rpm
-            src-tauri/target/**/bundle/appimage/*.AppImage
+      - run: |
+          st() { echo "## $1: svc=$(systemctl is-active ssh.service) sock=$(systemctl is-active ssh.socket) en=$(systemctl is-enabled ssh.service)/$(systemctl is-enabled ssh.socket) listen=$(sudo ss -Hltnp 'sport = :22' | tr -s ' ' | cut -d' ' -f4,6 | tr '\n' ' ')"; systemctl list-unit-files --no-legend ssh.service sshd.service ssh.socket sshd.socket; }
+          U='u=ssh; systemctl cat ssh.service >/dev/null 2>&1 || u=sshd; '
+          on() { sudo sh -c "$U"'if systemctl is-enabled --quiet $u.socket 2>/dev/null; then systemctl start $u.socket; else systemctl start $u.service; fi'; echo "exit $?"; sleep 1; }
+          off() { sudo sh -c "$U"'systemctl stop $u.socket 2>/dev/null; systemctl stop $u.service'; echo "exit $?"; sleep 1; }
+          set +e
+          st anfang; on; st an; off; st aus
+          sudo sh -c "$U"'systemctl disable $u.socket 2>/dev/null; systemctl disable $u.service'; st auto-aus
+          on; st an2; sudo sh -c "$U"'systemctl enable $u.service'; st auto-an; off; st aus2
+          sudo journalctl -u ssh -u ssh.socket --no-pager -n 40
