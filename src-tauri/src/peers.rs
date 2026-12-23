@@ -2,10 +2,10 @@
 //! Die reine Netzwerksuche findet nur Geräte, auf denen ein SSH-Server antwortet.
 //! Diese Ansicht ergänzt alle, die sich hier einloggen – aus offenen Verbindungen
 //! und dem Anmelde-Log. Beides wird nur gelesen.
+use crate::system::output;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::process::{Command, Stdio};
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -56,21 +56,6 @@ fn collect(active: Vec<IpAddr>, logins: Vec<Login>, skip: &[IpAddr]) -> Vec<Peer
     let mut list: Vec<_> = found.into_values().collect();
     list.sort_by(|(a, x), (b, y)| b.active.cmp(&a.active).then(y.cmp(x)).then(a.host.cmp(&b.host)));
     list.into_iter().map(|(p, _)| p).collect()
-}
-
-/// Startet ein Hilfsprogramm des Systems und liefert seine Ausgabe.
-fn output(program: &str, args: &[&str]) -> String {
-    let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).stderr(Stdio::null());
-    // Im AppImage zeigt diese Variable auf fremde Bibliotheken.
-    cmd.env_remove("LD_LIBRARY_PATH");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Kein schwarzes Fenster aufblitzen lassen.
-        cmd.creation_flags(0x0800_0000);
-    }
-    cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
 }
 
 /// Offene eingehende SSH-Verbindungen.
