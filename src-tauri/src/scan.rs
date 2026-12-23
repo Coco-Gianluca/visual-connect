@@ -1,6 +1,7 @@
 //! Sucht im eigenen Heimnetz nach Computern, auf denen SSH antwortet.
 //! Es wird nur die Begrüssung des SSH-Servers gelesen, nie eine Anmeldung versucht.
 use crate::check::{guess_os, read_banner};
+use crate::peers::{self, Peer};
 use crate::ssh_config;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -29,6 +30,8 @@ pub struct Computer {
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
     pub computers: Vec<Computer>,
+    /// Haben sich hier angemeldet, antworten selbst aber nicht auf SSH.
+    pub peers: Vec<Peer>,
     /// Falsch, wenn dieser Computer in keinem Heimnetz ist.
     pub network: bool,
 }
@@ -58,13 +61,24 @@ pub fn search(known_hosts: &[String]) -> SearchResult {
     computers.extend(scan(&targets, SSH).into_iter().filter(|c| {
         c.host.parse::<IpAddr>().is_ok_and(|ip| !known_ips.contains(&ip) && !saved_ips.contains(&ip))
     }));
-    SearchResult { computers, network: !targets.is_empty() }
+
+    // Was schon in der App, gespeichert oder eben gefunden ist, erscheint nicht nochmals.
+    let mut skip: Vec<IpAddr> = known_ips.into_iter().chain(saved_ips).collect();
+    skip.extend(computers.iter().filter_map(|c| c.host.parse::<IpAddr>().ok()));
+    skip.extend(own.iter().map(|ip| IpAddr::V4(*ip)));
+    let mut peers = peers::list(&skip);
+    std::thread::scope(|scope| {
+        for p in peers.iter_mut() {
+            scope.spawn(|| p.name = p.host.parse().ok().and_then(name_of).unwrap_or_default());
+        }
+    });
+    SearchResult { computers, peers, network: !targets.is_empty() }
 }
 
 /// Nur private Adressen: Fremde Netze im Internet werden nie durchsucht.
 /// Docker und Bridges übersehen: ihre Netze liegen auf diesem Rechner selbst und
 /// bringen keine Nachbarn hervor.
-pub fn own_addresses() -> Vec<Ipv4Addr> {
+fn own_addresses() -> Vec<Ipv4Addr> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -117,7 +131,7 @@ fn probe(ip: Ipv4Addr, port: u16) -> Option<Computer> {
         return None;
     }
     Some(Computer {
-        name: name_of(ip).unwrap_or_default(),
+        name: name_of(IpAddr::V4(ip)).unwrap_or_default(),
         host: ip.to_string(),
         user: String::new(),
         port,
@@ -127,10 +141,10 @@ fn probe(ip: Ipv4Addr, port: u16) -> Option<Computer> {
 }
 
 /// Fragt den Router nach dem Namen. Ohne Antwort gibt es nach kurzer Zeit keinen Namen.
-fn name_of(ip: Ipv4Addr) -> Option<String> {
+fn name_of(ip: IpAddr) -> Option<String> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(dns_lookup::lookup_addr(&IpAddr::V4(ip)).ok());
+        let _ = tx.send(dns_lookup::lookup_addr(&ip).ok());
     });
     short_name(&rx.recv_timeout(NAME_TIMEOUT).ok()??)
 }
@@ -153,7 +167,7 @@ fn resolve_all(hosts: &[String]) -> Vec<IpAddr> {
         jobs.into_iter()
             .filter_map(|j| j.join().ok()?.ok())
             .flatten()
-            .map(|a| a.ip())
+            .map(|a| a.ip().to_canonical())
             .collect()
     })
 }
