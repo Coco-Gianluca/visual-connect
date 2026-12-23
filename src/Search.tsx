@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { searchComputers, type Device, type Found } from "./api";
+import { listPeers, searchComputers, type Device, type Found, type Peer } from "./api";
 
-interface Row extends Found { on: boolean }
+interface Row extends Found { on: boolean; note: string }
 interface Props { known: string[]; onAdd: (devices: Device[]) => void; onManual: () => void }
 
 /** Sucht sofort los und zeigt, was gefunden wurde. */
@@ -17,10 +17,25 @@ export default function Search({ known, onAdd, onManual }: Props) {
     setRows(null);
     setError("");
     try {
-      const r = await searchComputers(knownRef.current);
+      // Peers zeigen auch Computer, deren eigener SSH-Server nicht antwortet,
+      // sich aber mit diesem Rechner verbunden haben.
+      const [r, peers] = await Promise.all([
+        searchComputers(knownRef.current),
+        listPeers().catch(() => [] as Peer[]),
+      ]);
       if (mine !== run.current) return;
       setNetwork(r.network);
-      setRows(r.computers.map((c) => ({ ...c, on: true })));
+      const hosts = new Set(r.computers.map((c) => c.host));
+      const peerRows: Row[] = peers
+        .filter((p) => !hosts.has(p.host))
+        .map((p) => ({
+          name: p.user, host: p.host, user: p.user, port: 22, osGuess: null, saved: false, on: true,
+          note: p.active ? "Gerade per SSH verbunden" : p.lastSeen ? `Zuletzt verbunden am ${p.lastSeen}` : "Per SSH verbunden",
+        }));
+      setRows([
+        ...r.computers.map((c) => ({ ...c, on: true, note: c.saved ? "Gespeicherte SSH-Verbindung" : "Im Heimnetz gefunden" })),
+        ...peerRows,
+      ]);
     } catch (e) {
       if (mine !== run.current) return;
       setError(String(e));
@@ -65,7 +80,7 @@ export default function Search({ known, onAdd, onManual }: Props) {
           <fieldset className="pick" key={id}>
             <label className="check">
               <input type="checkbox" checked={r.on} onChange={() => change(r.host, r.port, { on: !r.on })} />
-              <span><b>{r.host}</b><small>{[r.osGuess, r.saved ? "Gespeicherte SSH-Verbindung" : "Im Heimnetz gefunden"].filter(Boolean).join(", ")}</small></span>
+              <span><b>{r.host}</b><small>{[r.osGuess, r.note].filter(Boolean).join(", ")}</small></span>
             </label>
             {r.on && <div className="fields">
               <label>Name in der App

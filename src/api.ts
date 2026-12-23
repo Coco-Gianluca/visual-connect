@@ -15,10 +15,12 @@ export interface Data { devices: Device[]; agent: string }
 export interface CheckResult { id: string; status: Status; osGuess: string | null }
 export interface Found { name: string; host: string; user: string; port: number; osGuess: string | null; saved: boolean }
 export interface SearchResult { computers: Found[]; network: boolean }
+export interface Peer { host: string; user: string; active: boolean; lastSeen: string | null }
 
 export const loadData = () => invoke<Data>("load_data");
 export const saveData = (data: Data) => invoke<void>("save_data", { data });
 export const searchComputers = (knownHosts: string[]) => invoke<SearchResult>("search_computers", { knownHosts });
+export const listPeers = () => invoke<Peer[]>("list_peers");
 export const copy = (text: string) => writeText(text);
 export const checkDevices = (devices: Device[]) =>
   invoke<CheckResult[]>("check_devices", {

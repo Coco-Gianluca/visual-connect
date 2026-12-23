@@ -62,10 +62,16 @@ pub fn search(known_hosts: &[String]) -> SearchResult {
 }
 
 /// Nur private Adressen: Fremde Netze im Internet werden nie durchsucht.
-fn own_addresses() -> Vec<Ipv4Addr> {
+/// Docker und Bridges übersehen: ihre Netze liegen auf diesem Rechner selbst und
+/// bringen keine Nachbarn hervor.
+pub fn own_addresses() -> Vec<Ipv4Addr> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
+        .filter(|i| {
+            let n = i.name.to_ascii_lowercase();
+            !n.starts_with("docker") && !n.starts_with("br-") && !n.starts_with("veth") && n != "lo"
+        })
         .filter_map(|i| match i.ip() {
             IpAddr::V4(ip) if ip.is_private() => Some(ip),
             _ => None,

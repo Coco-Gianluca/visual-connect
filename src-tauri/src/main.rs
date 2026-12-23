@@ -4,6 +4,7 @@ mod check;
 mod files;
 #[cfg(test)]
 mod live_tests;
+mod peers;
 mod scan;
 mod session;
 mod ssh_config;
@@ -31,6 +32,12 @@ fn check_devices(targets: Vec<Target>) -> Vec<CheckResult> {
 #[tauri::command(async)]
 fn search_computers(known_hosts: Vec<String>) -> SearchResult {
     scan::search(&known_hosts)
+}
+
+/// Zeigt Computer, die sich per SSH mit diesem Rechner verbinden oder verbunden haben.
+#[tauri::command(async)]
+fn list_peers() -> Vec<peers::Peer> {
+    peers::list()
 }
 
 #[tauri::command(async)]
@@ -137,6 +144,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             check_devices,
             search_computers,
+            list_peers,
             load_data,
             save_data,
             connect,
