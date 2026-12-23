@@ -28,6 +28,28 @@ pub struct Data {
     /// Schnellzugriff: Ordner je Gerät, «local» steht für diesen Computer.
     #[serde(default)]
     pub pins: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub settings: Settings,
+    /// Was wann wohin übertragen wurde. Den Aufbau kennt nur die Oberfläche.
+    #[serde(default)]
+    pub history: Vec<serde_json::Value>,
+}
+
+/// «system» heisst: so, wie der Computer eingestellt ist.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
+pub struct Settings {
+    pub lang: String,
+    pub look: String,
+    pub large: bool,
+    /// Beim Schliessen des Fensters im Hintergrund weiterlaufen.
+    pub background: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { lang: "system".into(), look: "system".into(), large: false, background: false }
+    }
 }
 
 fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -40,9 +62,18 @@ pub fn load(app: &tauri::AppHandle) -> Result<Data, String> {
     let file = path(app)?;
     match fs::read_to_string(&file) {
         Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| format!("Die Geräteliste ist beschädigt ({}): {e}", file.display())),
+            .map_err(|e| {
+                let file = file.display();
+                tr!("Die Geräteliste ist beschädigt ({file}): {e}", "The device list is damaged ({file}): {e}")
+            }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            Ok(Data { devices: vec![], agent: String::new(), pins: BTreeMap::new() })
+            Ok(Data {
+                devices: vec![],
+                agent: String::new(),
+                pins: BTreeMap::new(),
+                settings: Settings::default(),
+                history: vec![],
+            })
         }
         Err(e) => Err(e.to_string()),
     }

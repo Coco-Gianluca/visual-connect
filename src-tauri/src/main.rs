@@ -1,22 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod lang;
 mod access;
 mod check;
 mod files;
+mod inbox;
 #[cfg(test)]
 mod live_tests;
 mod own;
 mod peers;
+mod phone;
 mod scan;
 mod session;
 mod ssh_config;
 mod store;
 mod system;
+mod tray;
 #[cfg(test)]
 mod system_tests;
 
 use check::{CheckResult, Target};
-use files::{Found, Hit, Listing, Order, Progress, Query, Report};
+use files::{Dropped, Found, Hit, Listing, Order, Progress, Query, Report, Source};
+use phone::Phones;
 use own::Own;
 use scan::SearchResult;
 use session::{Attempt, Connection, Login, Outcome};
@@ -26,7 +32,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 use tauri::{Manager, State};
-use store::Data;
+use store::{Data, Device};
+use tauri::Emitter;
+use tauri_plugin_opener::OpenerExt;
 
 /// Prüft alle Geräte gleichzeitig. Jedes Gerät bekommt immer ein Ergebnis.
 #[tauri::command(async)]
@@ -67,7 +75,7 @@ impl Sessions {
             Some(c) if !c.handle.is_closed() => Ok(c.clone()),
             _ => {
                 open.remove(id);
-                Err("Die Verbindung ist getrennt. Öffne das Gerät nochmals.".into())
+                Err(tr!("Die Verbindung ist getrennt. Öffne das Gerät nochmals.", "The connection was lost. Open the device again."))
             }
         }
     }
@@ -123,7 +131,7 @@ async fn transfer(
     order: Order,
     progress: Channel<Progress>,
 ) -> Result<Report, String> {
-    let _one = sessions.busy.try_lock().map_err(|_| "Es läuft schon eine Übertragung.")?;
+    let _one = sessions.busy.try_lock().map_err(|_| tr!("Es läuft schon eine Übertragung.", "A transfer is already running."))?;
     sessions.cancel.store(false, Ordering::Relaxed);
     let c = sessions.get(&id)?;
     files::transfer(&c.sftp, &order, &sessions.cancel, |p| {
@@ -184,7 +192,7 @@ fn own_change(task: &str) -> Result<Own, String> {
         "autostartOn" => own::autostart(true),
         "autostartOff" => own::autostart(false),
         "install" => own::install(),
-        _ => Err("Unbekannte Aufgabe".into()),
+        _ => Err("?".into()),
     }?;
     Ok(own::info())
 }
@@ -211,6 +219,186 @@ fn cancel_transfer(sessions: State<'_, Sessions>) {
     sessions.cancel.store(true, Ordering::Relaxed);
 }
 
+/// Die Verbindung zu `id`, oder nichts für diesen Computer.
+fn side(sessions: &Sessions, id: &Option<String>) -> Result<Option<Arc<Connection>>, String> {
+    id.as_ref().map(|id| sessions.get(id)).transpose()
+}
+
+#[tauri::command]
+async fn make_folder(sessions: State<'_, Sessions>, id: Option<String>, dir: String, name: String) -> Result<(), String> {
+    files::make_folder(side(&sessions, &id)?.as_ref().map(|c| &c.sftp), &dir, &name).await
+}
+
+#[tauri::command]
+async fn rename_file(sessions: State<'_, Sessions>, id: Option<String>, dir: String, old: String, new: String) -> Result<(), String> {
+    files::rename(side(&sessions, &id)?.as_ref().map(|c| &c.sftp), &dir, &old, &new).await
+}
+
+#[tauri::command]
+async fn delete_files(sessions: State<'_, Sessions>, id: Option<String>, items: Vec<Source>) -> Result<(), String> {
+    match side(&sessions, &id)? {
+        Some(c) => files::delete_remote(&c.sftp, &items).await,
+        None => tokio::task::spawn_blocking(move || files::trash_local(&items)).await.map_err(|e| e.to_string())?,
+    }
+}
+
+#[tauri::command]
+async fn discard_rest(sessions: State<'_, Sessions>, id: Option<String>, rest: String) -> Result<(), String> {
+    files::discard(side(&sessions, &id)?.as_ref().map(|c| &c.sftp), &rest).await
+}
+
+#[tauri::command(async)]
+fn describe_files(paths: Vec<String>) -> Vec<Dropped> {
+    files::describe(&paths)
+}
+
+/// Sucht einen Computer, der unter seiner alten Adresse nicht mehr antwortet, im Heimnetz.
+#[tauri::command]
+async fn find_moved(app: tauri::AppHandle, host: String, port: u16, used: Vec<String>) -> Result<Option<String>, String> {
+    let (config, home) = dirs(&app)?;
+    let hosts = tokio::task::spawn_blocking(move || scan::answering(port, &used)).await.map_err(|e| e.to_string())?;
+    Ok(session::find_moved(&config, &home, &host, port, &hosts).await)
+}
+
+#[tauri::command]
+async fn send_text(app: tauri::AppHandle, sessions: State<'_, Sessions>, id: String, text: String) -> Result<(), String> {
+    let c = sessions.get(&id)?;
+    inbox::send(&c, &app.config().identifier, &computer_name(), &text).await
+}
+
+#[tauri::command(async)]
+fn messages(app: tauri::AppHandle) -> Result<Vec<inbox::Message>, String> {
+    Ok(inbox::read(&dirs(&app)?.0))
+}
+
+#[tauri::command(async)]
+fn dismiss_message(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    inbox::dismiss(&dirs(&app)?.0, &id);
+    Ok(())
+}
+
+/// Die Geräteliste der App auf einem anderen Computer. Sie wird nur gelesen.
+#[tauri::command]
+async fn remote_devices(app: tauri::AppHandle, sessions: State<'_, Sessions>, id: String) -> Result<Vec<Device>, String> {
+    let c = sessions.get(&id)?;
+    let missing = || tr!("Auf dem anderen Computer gibt es keine Geräteliste von Visual Connect.", "The other computer has no Visual Connect device list.");
+    let dir = access::remote_app_dir(&c.sftp, &app.config().identifier).await.ok_or_else(missing)?;
+    let data = c.sftp.read(format!("{dir}/data.json")).await.map_err(|_| missing())?;
+    serde_json::from_slice::<Data>(&data).map(|d| d.devices).map_err(|_| missing())
+}
+
+#[tauri::command]
+fn apply_settings(english: bool, background: bool) {
+    lang::set(english);
+    tray::keep_running(background);
+}
+
+#[tauri::command]
+fn tray_status(app: tauri::AppHandle, title: String, lines: Vec<String>) {
+    tray::update(&app, &title, lines);
+}
+
+/// Nur Webadressen: Ein empfangener Text soll nie ein Programm starten können.
+#[tauri::command]
+fn open_link(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.contains(char::is_whitespace) {
+        return Err(tr!("Das ist keine Webadresse.", "This is not a web address."));
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+fn computer_name() -> String {
+    dns_lookup::get_hostname().ok().and_then(|n| n.split('.').next().map(String::from)).unwrap_or_default()
+}
+
+// ---------- Smartphones ----------
+
+type PhoneState<'a> = State<'a, Arc<Phones>>;
+
+#[tauri::command(async)]
+fn phone_info(phones: PhoneState<'_>) -> phone::Info {
+    phones.info(own::primary_address())
+}
+
+#[tauri::command]
+async fn phone_pair(phones: PhoneState<'_>, on: bool) -> Result<(), String> {
+    if on {
+        if own::primary_address().is_none() {
+            return Err(tr!("Dieser Computer ist gerade mit keinem Netzwerk verbunden.", "This computer is not connected to a network right now."));
+        }
+        phones.listen().await?;
+        phones.start_pairing();
+    } else {
+        phones.stop_pairing();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn phone_answer(phones: PhoneState<'_>, allow: bool, known: Option<String>, name: String) -> Result<Option<String>, String> {
+    phones.answer(allow, known, &name)
+}
+
+#[tauri::command(async)]
+fn phone_remove(phones: PhoneState<'_>, id: String) {
+    phones.remove(&id);
+}
+
+#[tauri::command(async)]
+fn phone_offer(phones: PhoneState<'_>, id: String, paths: Vec<String>, text: Option<String>) -> Result<(), String> {
+    phones.offer(&id, &paths, text)
+}
+
+#[tauri::command(async)]
+fn phone_forget(phones: PhoneState<'_>, item: String) {
+    phones.forget(&item);
+}
+
+/// Öffnet Bilder, Videos und Dokumente. Alles andere wird nur im Ordner gezeigt, damit nichts versehentlich startet.
+#[tauri::command(async)]
+fn phone_open(app: tauri::AppHandle, phones: PhoneState<'_>, id: String, item: Option<String>) -> Result<(), String> {
+    const HARMLESS: [&str; 18] = [
+        "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "mp4", "mov", "webm", "m4v", "mp3", "m4a", "wav", "pdf", "txt", "bmp",
+    ];
+    let opener = app.opener();
+    let done = match item {
+        None => {
+            let dir = phones.folder_of(&id).ok_or("?")?;
+            opener.open_path(dir.to_string_lossy(), None::<&str>)
+        }
+        Some(item) => {
+            let path = phones.received_path(&item).filter(|p| p.exists()).ok_or_else(|| {
+                tr!("Diese Datei wurde verschoben oder gelöscht.", "This file was moved or deleted.")
+            })?;
+            let end = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            if HARMLESS.contains(&end.as_str()) {
+                opener.open_path(path.to_string_lossy(), None::<&str>)
+            } else {
+                opener.reveal_item_in_dir(path)
+            }
+        }
+    };
+    done.map_err(|e| e.to_string())
+}
+
+fn phones(app: &tauri::AppHandle) -> Result<Arc<Phones>, String> {
+    let (config, home) = dirs(app)?;
+    let downloads = app.path().download_dir().unwrap_or_else(|_| home.join("Downloads"));
+    let (assets, events) = (app.clone(), app.clone());
+    Ok(Phones::new(
+        &config,
+        &downloads,
+        computer_name(),
+        Box::new(move |file| assets.asset_resolver().get(file.to_string()).map(|a| a.bytes)),
+        Box::new(move |e| {
+            if let phone::Event::Received { phone, name, size } = &e {
+                let _ = events.emit("phone-received", serde_json::json!({ "phone": phone, "name": name, "size": size }));
+            }
+            let _ = events.emit("phones", ());
+        }),
+    ))
+}
+
 fn main() {
     #[cfg(windows)]
     {
@@ -220,14 +408,33 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        // Ein zweiter Start holt nur das vorhandene Fenster nach vorne.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_window(app)))
         .manage(Sessions::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if tray::hides(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .setup(|app| {
             // Der öffentliche Schlüssel muss bereitliegen, bevor ein anderer Computer ihn holt.
             let handle = app.handle().clone();
             std::thread::spawn(move || dirs(&handle).and_then(|(config, _)| session::own_key_line(&config)));
+            let phones = phones(app.handle())?;
+            app.manage(phones.clone());
+            // Ohne gekoppeltes Handy bleibt der Anschluss zu.
+            if phones.has_phones() {
+                tauri::async_runtime::spawn(async move { phones.listen().await });
+            }
+            tray::create(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -246,8 +453,34 @@ fn main() {
             own_info,
             own_change,
             access_state,
-            access_change
+            access_change,
+            make_folder,
+            rename_file,
+            delete_files,
+            discard_rest,
+            describe_files,
+            find_moved,
+            send_text,
+            messages,
+            dismiss_message,
+            remote_devices,
+            apply_settings,
+            tray_status,
+            open_link,
+            phone_info,
+            phone_pair,
+            phone_answer,
+            phone_remove,
+            phone_offer,
+            phone_forget,
+            phone_open
         ])
-        .run(tauri::generate_context!())
-        .expect("Visual Connect konnte nicht gestartet werden");
+        .build(tauri::generate_context!())
+        .expect("Visual Connect konnte nicht gestartet werden")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::show_window(_app);
+            }
+        });
 }
