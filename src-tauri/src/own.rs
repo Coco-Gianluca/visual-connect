@@ -178,12 +178,15 @@ fn wait_until(on: bool) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 const UNIT: &str = "u=ssh; systemctl cat ssh.service >/dev/null 2>&1 || u=sshd; ";
+#[cfg(target_os = "linux")]
+const RESET: &str = "systemctl reset-failed $u.socket $u.service 2>/dev/null; ";
 
 #[cfg(target_os = "linux")]
 pub fn switch(on: bool) -> Result<(), String> {
     system::as_root(&if on {
         // Ist der Socket fürs Starten zuständig, gehört er zuerst gestartet.
-        format!("{UNIT}if systemctl is-enabled --quiet $u.socket 2>/dev/null; then systemctl start $u.socket; else systemctl start $u.service; fi")
+        // `reset-failed` hebt die Sperre auf, die nach mehrmaligem schnellem Umschalten greift.
+        format!("{UNIT}{RESET}if systemctl is-enabled --quiet $u.socket 2>/dev/null; then systemctl start $u.socket; else systemctl start $u.service; fi")
     } else {
         // Ohne den Socket zu stoppen, würde die nächste Anfrage SSH sofort wieder starten.
         format!("{UNIT}systemctl stop $u.socket 2>/dev/null; systemctl stop $u.service")
@@ -199,7 +202,7 @@ pub fn autostart(on: bool) -> Result<(), String> {
     // sich aber nicht mehr stoppen. Darum vorher anhalten. Offene Verbindungen bleiben dabei bestehen.
     system::as_root(&format!(
         "{UNIT}r=; systemctl is-active --quiet $u.service && r=1; [ -z \"$r\" ] || systemctl stop $u.service; \
-         {change}; c=$?; [ -z \"$r\" ] || systemctl start $u.service; exit $c"
+         {change}; c=$?; {RESET}[ -z \"$r\" ] || systemctl start $u.service; exit $c"
     ))?;
     if was_on { wait_until(true) } else { Ok(()) }
 }
