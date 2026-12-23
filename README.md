@@ -11,17 +11,19 @@ A simple desktop app for Windows, macOS and Linux that shows which of your compu
 - **Copy the exact address** of any device with one click.
 - **Write instructions for your AI agent.** Pick the devices, type the program to install and copy the finished text. It is plain text, so it works with any agent. The selected devices are checked again right before copying.
 - **Find computers on your home network.** The app looks for devices where SSH answers. It only reads the server's greeting and never tries to log in.
-- **Transfer files and folders** in both directions over SFTP, with progress and cancel. Existing files are only replaced after you confirm.
-- **Sign in simply.** The app uses your existing SSH keys. If none fits, you enter the password once, and the app can set up its own key so you do not need it again.
+- **Transfer files and folders** in both directions over SFTP, with progress and cancel. Type a path, search in subfolders, sort, and pin your own folders with a right-click. Existing files are only replaced after you confirm.
+- **Set up access once.** The app uses your existing SSH keys. If none fits, you enter the password once on the device card, and the app sets up its own key.
+- **Let another computer in without a password.** Tick "allowed to access this computer" to accept the key of the app on that computer, and untick it to take the access back. This also works for Windows accounts that have no password.
+- **Control SSH on this computer.** See your own address, turn the SSH server on or off, choose whether it starts with the computer, and install it if it is missing. The system asks for administrator rights itself. On macOS the app opens the matching system setting.
 - **Stay up to date.** The app looks for new versions on GitHub and installs them only when you click. Every update is checked against a signature.
 - **See who connected to you.** The search also lists computers that logged in to this one over SSH, even if their own SSH server does not answer.
 - **Import existing connections** from `~/.ssh/config`. The file is only read, never changed.
 
-"Online" means that an SSH server answers. The app only logs in when you open a device under files.
+"Online" means that an SSH server answers. When a device comes online, the app tries once to log in with your keys, so it can tell you whether files are ready.
 
 ## Planned
 
-- Restart, shut down and a simple terminal
+- Restart and shut down other computers, and a simple terminal
 
 ## Privacy
 
