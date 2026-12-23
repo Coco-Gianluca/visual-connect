@@ -193,11 +193,15 @@ pub fn switch(on: bool) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 pub fn autostart(on: bool) -> Result<(), String> {
-    system::as_root(&if on {
-        format!("{UNIT}systemctl enable $u.service")
-    } else {
-        format!("{UNIT}systemctl disable $u.socket 2>/dev/null; systemctl disable $u.service")
-    })
+    let was_on = answers();
+    let change = if on { "systemctl enable $u.service" } else { "systemctl disable $u.socket 2>/dev/null; systemctl disable $u.service" };
+    // Ändert man das bei laufendem Dienst, verliert systemd ihn aus den Augen: SSH liefe weiter, liesse
+    // sich aber nicht mehr stoppen. Darum vorher anhalten. Offene Verbindungen bleiben dabei bestehen.
+    system::as_root(&format!(
+        "{UNIT}r=; systemctl is-active --quiet $u.service && r=1; [ -z \"$r\" ] || systemctl stop $u.service; \
+         {change}; c=$?; [ -z \"$r\" ] || systemctl start $u.service; exit $c"
+    ))?;
+    if was_on { wait_until(true) } else { Ok(()) }
 }
 
 #[cfg(target_os = "linux")]

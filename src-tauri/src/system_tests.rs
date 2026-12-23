@@ -27,14 +27,17 @@ fn system_switches_ssh() {
         own::switch(false).unwrap();
         wait_for(Ssh::Off);
     }
-    own::autostart(false).unwrap();
-    assert_eq!(own::info().autostart, Some(false));
-    own::switch(true).unwrap();
-    own::autostart(true).unwrap();
-    assert_eq!(own::info().autostart, Some(true));
-    // Auch nach dem Wechsel von ssh.socket zu ssh.service muss Ausschalten wirken.
-    own::switch(false).unwrap();
-    wait_for(Ssh::Off);
+    // Autostart bei laufendem und bei ausgeschaltetem SSH ändern. Danach muss Ausschalten noch wirken.
+    for running in [true, false] {
+        for auto in [false, true] {
+            own::switch(running).unwrap();
+            own::autostart(auto).unwrap();
+            assert_eq!(own::info().autostart, Some(auto));
+            wait_for(if running { Ssh::On } else { Ssh::Off });
+            own::switch(false).unwrap();
+            wait_for(Ssh::Off);
+        }
+    }
 }
 
 #[cfg(windows)]
