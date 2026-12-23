@@ -16,13 +16,10 @@ jobs:
       matrix: { os: [ubuntu-22.04, ubuntu-24.04] }
     runs-on: ${{ matrix.os }}
     steps:
+      - uses: actions/checkout@v7
       - run: |
-          st() { echo "## $1: svc=$(systemctl is-active ssh.service) sock=$(systemctl is-active ssh.socket) en=$(systemctl is-enabled ssh.service)/$(systemctl is-enabled ssh.socket) listen=$(sudo ss -Hltnp 'sport = :22' | tr -s ' ' | cut -d' ' -f4,6 | tr '\n' ' ')"; systemctl list-unit-files --no-legend ssh.service sshd.service ssh.socket sshd.socket; }
-          U='u=ssh; systemctl cat ssh.service >/dev/null 2>&1 || u=sshd; '
-          on() { sudo sh -c "$U"'if systemctl is-enabled --quiet $u.socket 2>/dev/null; then systemctl start $u.socket; else systemctl start $u.service; fi'; echo "exit $?"; sleep 1; }
-          off() { sudo sh -c "$U"'systemctl stop $u.socket 2>/dev/null; systemctl stop $u.service'; echo "exit $?"; sleep 1; }
-          set +e
-          st anfang; on; st an; off; st aus
-          sudo sh -c "$U"'systemctl disable $u.socket 2>/dev/null; systemctl disable $u.service'; st auto-aus
-          on; st an2; sudo sh -c "$U"'systemctl enable $u.service'; st auto-an; off; st aus2
-          sudo journalctl -u ssh -u ssh.socket --no-pager -n 40
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev pkexec || sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev policykit-1
+          mkdir -p dist && echo x > dist/index.html
+      - run: sudo -E env "PATH=$PATH" cargo test --locked system_ -- --ignored --test-threads=1 --nocapture
+        working-directory: src-tauri
