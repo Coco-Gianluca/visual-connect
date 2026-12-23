@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { listPeers, searchComputers, type Device, type Found, type Peer } from "./api";
+import { searchComputers, type Device, type Found, type Peer } from "./api";
 
-interface Row extends Found { on: boolean; note: string }
+interface Row extends Found { on: boolean; note: string; peer: boolean }
 interface Props { known: string[]; onAdd: (devices: Device[]) => void; onManual: () => void }
+
+function peerNote(p: Peer) {
+  const when = p.active ? "Gerade verbunden" : p.lastSeen ? `Zuletzt am ${p.lastSeen}` : "Früher verbunden";
+  return p.login ? `${when}, hat sich hier als «${p.login}» angemeldet` : when;
+}
 
 /** Sucht sofort los und zeigt, was gefunden wurde. */
 export default function Search({ known, onAdd, onManual }: Props) {
@@ -17,24 +22,15 @@ export default function Search({ known, onAdd, onManual }: Props) {
     setRows(null);
     setError("");
     try {
-      // Peers zeigen auch Computer, deren eigener SSH-Server nicht antwortet,
-      // sich aber mit diesem Rechner verbunden haben.
-      const [r, peers] = await Promise.all([
-        searchComputers(knownRef.current),
-        listPeers().catch(() => [] as Peer[]),
-      ]);
+      const r = await searchComputers(knownRef.current);
       if (mine !== run.current) return;
       setNetwork(r.network);
-      const hosts = new Set(r.computers.map((c) => c.host));
-      const peerRows: Row[] = peers
-        .filter((p) => !hosts.has(p.host))
-        .map((p) => ({
-          name: p.user, host: p.host, user: p.user, port: 22, osGuess: null, saved: false, on: true,
-          note: p.active ? "Gerade per SSH verbunden" : p.lastSeen ? `Zuletzt verbunden am ${p.lastSeen}` : "Per SSH verbunden",
-        }));
       setRows([
-        ...r.computers.map((c) => ({ ...c, on: true, note: c.saved ? "Gespeicherte SSH-Verbindung" : "Im Heimnetz gefunden" })),
-        ...peerRows,
+        ...r.computers.map((c) => ({ ...c, on: true, peer: false, note: c.saved ? "Gespeicherte SSH-Verbindung" : "Im Heimnetz gefunden" })),
+        // Ohne Häkchen: Auf diesen Computern antwortet SSH selbst nicht.
+        ...r.peers.map((p) => ({
+          name: p.name, host: p.host, user: "", port: 22, osGuess: null, saved: false, on: false, peer: true, note: peerNote(p),
+        })),
       ]);
     } catch (e) {
       if (mine !== run.current) return;
@@ -70,37 +66,43 @@ export default function Search({ known, onAdd, onManual }: Props) {
     <div className="row"><button className="primary" onClick={search}>Nochmals suchen</button><button onClick={onManual}>Selbst eingeben</button></div>
   </>;
 
+  const found = rows.filter((r) => !r.peer);
+  const peers = rows.filter((r) => r.peer);
+  const item = (r: Row) => (
+    <fieldset className="pick" key={`${r.host}-${r.port}`}>
+      <label className="check">
+        <input type="checkbox" checked={r.on} onChange={() => change(r.host, r.port, { on: !r.on })} />
+        <span><b>{r.host}</b><small>{[r.osGuess, r.note].filter(Boolean).join(", ")}</small></span>
+      </label>
+      {r.on && <div className="fields">
+        <label>Name in der App
+          <input value={r.name} placeholder="z. B. Laptop" onChange={(e) => change(r.host, r.port, { name: e.target.value })} />
+        </label>
+        <label>Benutzername dort
+          <input value={r.user} autoCapitalize="none" spellCheck={false} onChange={(e) => change(r.host, r.port, { user: e.target.value })} />
+        </label>
+      </div>}
+    </fieldset>
+  );
+
   return <>
-    <h1>{rows.length === 1 ? "1 Computer gefunden" : `${rows.length} Computer gefunden`}</h1>
-    <p className="lead">Welche möchtest du in der App haben? Gib ihnen einen Namen, den du sofort erkennst.</p>
-    <div>
-      {rows.map((r) => {
-        const id = `${r.host}-${r.port}`;
-        return (
-          <fieldset className="pick" key={id}>
-            <label className="check">
-              <input type="checkbox" checked={r.on} onChange={() => change(r.host, r.port, { on: !r.on })} />
-              <span><b>{r.host}</b><small>{[r.osGuess, r.note].filter(Boolean).join(", ")}</small></span>
-            </label>
-            {r.on && <div className="fields">
-              <label>Name in der App
-                <input value={r.name} placeholder="z. B. Laptop" onChange={(e) => change(r.host, r.port, { name: e.target.value })} />
-              </label>
-              <label>Benutzername dort
-                <input value={r.user} autoCapitalize="none" spellCheck={false} onChange={(e) => change(r.host, r.port, { user: e.target.value })} />
-              </label>
-            </div>}
-          </fieldset>
-        );
-      })}
-    </div>
+    <h1>{!found.length ? known.length ? "Kein neuer Computer mit SSH" : "Kein Computer mit SSH gefunden"
+      : found.length === 1 ? "1 Computer gefunden" : `${found.length} Computer gefunden`}</h1>
+    <p className="lead">{found.length ? "Welche möchtest du in der App haben? Gib ihnen einen Namen, den du sofort erkennst."
+      : "Diese Computer haben sich aber schon mit deinem Rechner verbunden."}</p>
+    {found.length > 0 && <div>{found.map(item)}</div>}
+    {peers.length > 0 && <section className="peers">
+      <h2>Haben sich mit diesem Rechner verbunden</h2>
+      <p className="muted">Auf diesen Computern hat SSH selbst nicht geantwortet. Hake sie nur an, wenn du SSH dort noch einschalten willst.</p>
+      {peers.map(item)}
+    </section>}
     {missingUser && <p className="muted">Den Benutzernamen kann die Suche nicht herausfinden. Du kannst ihn auch später über «Bearbeiten» eintragen.</p>}
     {help}
     <div className="row">
       <button className="primary" disabled={!picked.length} onClick={() => onAdd(picked.map((r) => ({
         id: crypto.randomUUID(), name: r.name.trim() || r.host, host: r.host, port: r.port,
         user: r.user.trim(), os: r.osGuess ?? "", lastSeen: null,
-      })))}>{picked.length} übernehmen</button>
+      })))}>{picked.length ? `${picked.length} übernehmen` : "Computer auswählen"}</button>
       <button onClick={search}>Nochmals suchen</button>
       <button onClick={onManual}>Selbst eingeben</button>
     </div>

@@ -34,12 +34,6 @@ fn search_computers(known_hosts: Vec<String>) -> SearchResult {
     scan::search(&known_hosts)
 }
 
-/// Zeigt Computer, die sich per SSH mit diesem Rechner verbinden oder verbunden haben.
-#[tauri::command(async)]
-fn list_peers() -> Vec<peers::Peer> {
-    peers::list()
-}
-
 #[tauri::command(async)]
 fn load_data(app: tauri::AppHandle) -> Result<Data, String> {
     store::load(&app)
@@ -144,7 +138,6 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             check_devices,
             search_computers,
-            list_peers,
             load_data,
             save_data,
             connect,

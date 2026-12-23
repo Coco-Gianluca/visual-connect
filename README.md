@@ -14,6 +14,7 @@ A simple desktop app for Windows, macOS and Linux that shows which of your compu
 - **Transfer files and folders** in both directions over SFTP, with progress and cancel. Existing files are only replaced after you confirm.
 - **Sign in simply.** The app uses your existing SSH keys. If none fits, you enter the password once, and the app can set up its own key so you do not need it again.
 - **Stay up to date.** The app looks for new versions on GitHub and installs them only when you click. Every update is checked against a signature.
+- **See who connected to you.** The search also lists computers that logged in to this one over SSH, even if their own SSH server does not answer.
 - **Import existing connections** from `~/.ssh/config`. The file is only read, never changed.
 
 "Online" means that an SSH server answers. The app only logs in when you open a device under files.
@@ -24,7 +25,7 @@ A simple desktop app for Windows, macOS and Linux that shows which of your compu
 
 ## Privacy
 
-Your device list stays on your computer. The app does not store passwords, remembers the identity of each computer and warns you if it changes. The private SSH key it creates never leaves your computer. The app sends no data about you or your devices to any online service. It only asks GitHub whether there is a new version. It contacts the devices you add. Only when you start a search does it also contact the other addresses in your private home network (port 22).
+Your device list stays on your computer. The app does not store passwords, remembers the identity of each computer and warns you if it changes. The private SSH key it creates never leaves your computer. The app sends no data about you or your devices to any online service. It only asks GitHub whether there is a new version. It contacts the devices you add. Only when you start a search does it also contact the other addresses in your private home network (port 22). During a search it also reads the open SSH connections and, on Linux, the login history of this computer. This information stays on your computer.
 
 ## Development
 
@@ -41,6 +42,6 @@ The login and file transfer test needs a real SSH server and is described in `sr
 
 ### Releasing
 
-Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then start the **Release** workflow under Actions, or push a matching tag such as `v0.4.0`. GitHub builds all systems into a draft release. Users get the update once the draft is published.
+Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, then start the **Release** workflow under Actions, or push a matching tag such as `v0.4.0`. GitHub builds all systems into a draft release. If a release or draft for that version already exists, nothing is built; delete the draft first to build it again. Users get the update once the draft is published.
 
 Built with Tauri 2, Rust, React and TypeScript.

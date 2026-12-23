@@ -35,8 +35,19 @@ jobs:
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      # Publishing a draft creates its tag, which starts this workflow again.
+      - name: Skip versions that already have a release or draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FOUND=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$VERSION\") | .id")
+          if [ -n "$FOUND" ]; then
+            echo "::notice::There already is a release or draft for v$VERSION, so nothing is built."
+            echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
       - name: Create the draft
         id: create
+        if: env.SKIP != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -56,6 +67,7 @@ jobs:
 
   build:
     needs: draft
+    if: needs.draft.outputs.id != ''
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     permissions:
