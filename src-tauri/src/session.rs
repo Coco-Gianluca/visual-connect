@@ -17,7 +17,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-const KEY_NAME: &str = "visual_connect_ed25519";
+pub const KEY_NAME: &str = "visual_connect_ed25519";
 const KNOWN_NAME: &str = "known_hosts";
 
 #[derive(Deserialize, Clone, PartialEq)]
@@ -321,6 +321,8 @@ async fn with_keys(
 
 /// Eigener Schlüssel der App. Der private Teil verlässt diesen Computer nie.
 fn own_key(dir: &Path) -> Result<PrivateKey, String> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _guard = ONE.lock().map_err(|e| e.to_string())?;
     let path = dir.join(KEY_NAME);
     if path.exists() {
         return load_secret_key(&path, None).map_err(|e| format!("Der Schlüssel der App ist nicht lesbar: {e}"));
@@ -342,6 +344,17 @@ fn own_key(dir: &Path) -> Result<PrivateKey, String> {
         .and_then(|mut f| f.write_all(pem.as_bytes()))
         .map_err(|e| e.to_string())?;
     Ok(key)
+}
+
+/// Öffentlicher Teil des eigenen Schlüssels. Er liegt auch als Datei daneben, damit ihn ein anderer
+/// Computer lesen kann, der diesem hier den Zugriff erlauben will.
+pub fn own_key_line(dir: &Path) -> Result<String, String> {
+    let line = own_key(dir)?.public_key().to_openssh().map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{KEY_NAME}.pub"));
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(line.as_str()) {
+        std::fs::write(&path, &line).map_err(|e| e.to_string())?;
+    }
+    Ok(line)
 }
 
 fn missing(e: &SftpError) -> bool {

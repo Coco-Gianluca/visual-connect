@@ -1,5 +1,6 @@
 //! Geräteliste und Einstellungen als JSON-Datei. Passwörter werden hier nie gespeichert.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::{fs, io, path::PathBuf};
 use tauri::Manager;
@@ -24,6 +25,9 @@ pub struct Device {
 pub struct Data {
     pub devices: Vec<Device>,
     pub agent: String,
+    /// Schnellzugriff: Ordner je Gerät, «local» steht für diesen Computer.
+    #[serde(default)]
+    pub pins: BTreeMap<String, Vec<String>>,
 }
 
 fn path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -38,7 +42,7 @@ pub fn load(app: &tauri::AppHandle) -> Result<Data, String> {
         Ok(text) => serde_json::from_str(&text)
             .map_err(|e| format!("Die Geräteliste ist beschädigt ({}): {e}", file.display())),
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            Ok(Data { devices: vec![], agent: String::new() })
+            Ok(Data { devices: vec![], agent: String::new(), pins: BTreeMap::new() })
         }
         Err(e) => Err(e.to_string()),
     }

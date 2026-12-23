@@ -37,7 +37,7 @@ pub struct SearchResult {
 }
 
 pub fn search(known_hosts: &[String]) -> SearchResult {
-    let own: Vec<Ipv4Addr> = own_addresses();
+    let own: Vec<Ipv4Addr> = own_interfaces().into_iter().map(|(_, ip)| ip).collect();
     let targets = neighbours(&own);
     let known_ips = resolve_all(known_hosts);
 
@@ -78,7 +78,7 @@ pub fn search(known_hosts: &[String]) -> SearchResult {
 /// Nur private Adressen: Fremde Netze im Internet werden nie durchsucht.
 /// Docker und Bridges übersehen: ihre Netze liegen auf diesem Rechner selbst und
 /// bringen keine Nachbarn hervor.
-fn own_addresses() -> Vec<Ipv4Addr> {
+pub fn own_interfaces() -> Vec<(String, Ipv4Addr)> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -87,7 +87,7 @@ fn own_addresses() -> Vec<Ipv4Addr> {
             !n.starts_with("docker") && !n.starts_with("br-") && !n.starts_with("veth") && n != "lo"
         })
         .filter_map(|i| match i.ip() {
-            IpAddr::V4(ip) if ip.is_private() => Some(ip),
+            IpAddr::V4(ip) if ip.is_private() => Some((i.name, ip)),
             _ => None,
         })
         .collect()

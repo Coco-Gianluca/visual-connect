@@ -11,7 +11,9 @@ export interface Device {
   os: string;
   lastSeen: number | null;
 }
-export interface Data { devices: Device[]; agent: string }
+/** Schnellzugriff: Ordner je Gerät, «local» steht für diesen Computer. */
+export type Pins = Record<string, string[]>;
+export interface Data { devices: Device[]; agent: string; pins: Pins }
 export interface CheckResult { id: string; status: Status; osGuess: string | null }
 export interface Found { name: string; host: string; user: string; port: number; osGuess: string | null; saved: boolean }
 export interface SearchResult { computers: Found[]; peers: Peer[]; network: boolean }
@@ -32,9 +34,11 @@ export type Outcome =
   | { kind: "ready" }
   | { kind: "confirmHost"; fingerprint: string; changed: boolean }
   | { kind: "needPassword"; wrong: boolean; allowed: boolean; lockedKey: boolean };
-export interface Entry { name: string; isDir: boolean; size: number; hidden: boolean }
-export interface Listing { path: string; parent: string | null; entries: Entry[] }
-export interface Order { direction: "send" | "fetch"; localDir: string; remoteDir: string; names: string[]; overwrite: boolean }
+export interface Entry { name: string; isDir: boolean; size: number; hidden: boolean; modified: number | null }
+export interface Hit extends Entry { dir: string }
+export interface SearchEnd { capped: boolean; denied: number }
+export interface Listing { path: string; parent: string | null; select: string | null; entries: Entry[] }
+export interface Order { direction: "send" | "fetch"; sources: { dir: string; name: string }[]; target: string; overwrite: boolean }
 export interface Progress { file: string; doneBytes: number; totalBytes: number }
 export type Report =
   | { kind: "done"; files: number; skipped: number }
@@ -52,3 +56,25 @@ export function transfer(id: string, order: Order, onProgress: (p: Progress) => 
   progress.onmessage = onProgress;
   return invoke<Report>("transfer", { id, order, progress });
 }
+
+/** Treffer kommen laufend über `onHits`. Eine neue Suche auf derselben Seite beendet die alte. */
+export function searchFiles(id: string | null, path: string, text: string, hidden: boolean, onHits: (h: Hit[]) => void) {
+  const hits = new Channel<Hit[]>();
+  hits.onmessage = onHits;
+  return invoke<SearchEnd>("search_files", { id, path, text, hidden, hits });
+}
+export const stopSearch = (remote: boolean) => invoke<void>("stop_search", { remote });
+
+// ---------- Dieser Computer ----------
+
+export interface Own {
+  name: string; os: string; user: string; address: string | null; more: string[]; network: string | null;
+  ssh: "on" | "off" | "missing"; autostart: boolean | null; canSwitch: boolean;
+}
+export type OwnTask = "on" | "off" | "autostartOn" | "autostartOff" | "install";
+export const ownInfo = () => invoke<Own>("own_info");
+export const ownChange = (task: OwnTask) => invoke<Own>("own_change", { task });
+
+/** Darf der andere Computer auf diesen zugreifen? */
+export const accessState = (id: string) => invoke<boolean>("access_state", { id });
+export const accessChange = (id: string, allow: boolean) => invoke<void>("access_change", { id, allow });

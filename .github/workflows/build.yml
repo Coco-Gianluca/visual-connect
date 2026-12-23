@@ -38,6 +38,17 @@ jobs:
       - run: npm run build
       - run: cargo test --locked
         working-directory: src-tauri
+      # These tests switch the SSH server of the runner on and off and, on Windows, add an account without a password.
+      - name: Test the SSH switch and access on a real system (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: sudo -E env "PATH=$PATH" cargo test --locked system_ -- --ignored --test-threads=1 --nocapture
+        working-directory: src-tauri
+      - name: Test the SSH switch and access on a real system (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 20
+        run: cargo test --locked system_ -- --ignored --test-threads=1 --nocapture
+        working-directory: src-tauri
       - run: npm run tauri build -- ${{ matrix.args }}
       - uses: actions/upload-artifact@v7
         with:
