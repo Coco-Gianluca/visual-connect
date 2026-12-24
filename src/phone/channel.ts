@@ -53,10 +53,10 @@ export class Channel {
   private opening: Promise<void> | null = null;
   computer = "";
   chunk = 1024 * 1024;
-  constructor(private keys: Keys) {}
+  constructor(private keys: Keys, private system: string) {}
 
   async open() {
-    this.opening ??= ask(this.keys, { op: "open" })
+    this.opening ??= ask(this.keys, { op: "open", system: this.system })
       .then(({ head }) => { this.token = head.token; this.computer = head.computer; this.chunk = head.chunk; })
       .finally(() => { this.opening = null; });
     return this.opening;

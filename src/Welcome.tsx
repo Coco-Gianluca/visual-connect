@@ -15,7 +15,7 @@ export default function Welcome({ onAdd, onManual, onPhone }: Props) {
         <div className="row">
           <button className="primary" onClick={() => setStarted(true)}>{t("Computer suchen", "Find computers")}</button>
           <button onClick={onManual}>{t("Selbst eingeben", "Enter manually")}</button>
-          <button onClick={onPhone}>{t("Smartphone verbinden", "Connect a phone")}</button>
+          <button onClick={onPhone}>{t("Mobilgerät verbinden", "Connect a mobile device")}</button>
         </div>
       </>}
     </main>

@@ -181,7 +181,7 @@ export default function App() {
       accessState(id).then((yes) => setAllowed((a) => ({ ...a, [id]: a[id] || yes })), () => {});
   }, [ids]);
 
-  // ---------- Smartphones ----------
+  // ---------- Mobilgeräte ----------
   const loadPhones = useCallback(() => { phoneInfo().then(setPhones, () => {}); }, []);
   const addHistory = useCallback((change: (h: Past[]) => Past[]) => setData((x) => x && { ...x, history: change(x.history).slice(0, MAX_HISTORY) }), []);
   const phoneNames = useRef<Record<string, string>>({});
@@ -292,7 +292,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className={view === "phone" ? "app fixed" : "app"}>
       <header>
         <strong>Visual Connect</strong>
         <nav aria-label={t("Ansichten", "Views")}>
@@ -302,7 +302,7 @@ export default function App() {
         {(devices.length > 0 || hasPhones) && view === "devices" && <div className="row">
           <button onClick={() => setSearching(true)}>{t("Computer suchen", "Find computers")}</button>
           <button onClick={() => setDialog("new")}>{t("Selbst eingeben", "Enter manually")}</button>
-          <button onClick={() => setView("pair")}>{t("Smartphone verbinden", "Connect a phone")}</button>
+          <button onClick={() => setView("pair")}>{t("Mobilgerät verbinden", "Connect a mobile device")}</button>
         </div>}
         <button className="gear" aria-pressed={view === "settings"} onClick={() => setView("settings")}>
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9" /><circle cx="16" cy="7" r="3" /><circle cx="8" cy="17" r="3" /></svg>
@@ -353,11 +353,12 @@ export default function App() {
 
             {hasPhones && (
               <section>
-                <h2>Smartphones</h2>
+                <h2>{t("Mobilgeräte", "Mobile devices")}</h2>
                 <div className="cards">{phones.phones.map((p) => (
-                  <article key={p.id}>
-                    <div className="top"><div><h2>{p.name}</h2><span className="muted">{p.lastSeen ? t(`Zuletzt verbunden ${when(p.lastSeen)}`, `Last connected ${when(p.lastSeen)}`) : ""}</span></div>
-                      {p.connected && <span className="online"><i aria-hidden="true" />{t("Verbunden", "Connected")}</span>}</div>
+                  <article key={p.id} className="mobile">
+                    <div className="top"><h2>{p.name}</h2>
+                      <span className={p.connected ? "online" : "online away"}><i aria-hidden="true" />{p.connected ? t("Verbunden", "Connected") : t("Nicht verbunden", "Not connected")}</span></div>
+                    <span className="muted">{p.connected ? t("Gerade verbunden", "Connected right now") : p.lastSeen ? t(`Zuletzt ${when(p.lastSeen)}`, `Last seen ${when(p.lastSeen)}`) : t("Noch nie verbunden", "Never connected")}</span>
                     <button onClick={() => { setPhoneId(p.id); setView("phone"); }}>{t("Senden und Empfangenes", "Send and received")}</button>
                   </article>
                 ))}</div>
