@@ -12,7 +12,7 @@ A simple desktop app for Windows, macOS and Linux that shows which of your compu
 - **Write instructions for your AI agent.** Pick the devices, type the program to install and copy the finished text. It is plain text, so it works with any agent. The selected devices are checked again right before copying.
 - **Find computers on your home network.** The app looks for devices where SSH answers. It only reads the server's greeting and never tries to log in.
 - **Transfer files and folders** in both directions over SFTP, with progress and cancel. Type a path, search in subfolders, sort, and pin your own folders with a right-click. Existing files are only replaced after you confirm. Drag files into the window, send to several computers at once, create, rename and delete folders, continue an interrupted transfer and look up in the history what went where.
-- **Connect a phone with a QR code.** Android and iPhone, nothing to install. Send photos, videos, files, texts and links in both directions over your Wi-Fi. Each phone gets its own folder in `Downloads/Visual Connect Smartphone`.
+- **Connect a phone or tablet with a QR code.** Android, iPhone and iPad, nothing to install. Send photos, videos, files, texts and links in both directions over your Wi-Fi. Each device gets its own folder in `Downloads/Visual Connect Mobile`.
 - **Send a text or link** to the app on another computer.
 - **Set up access once.** The app uses your existing SSH keys. If none fits, you enter the password once on the device card, and the app sets up its own key.
 - **Let another computer in without a password.** Tick "allowed to access this computer" to accept the key of the app on that computer, and untick it to take the access back. This also works for Windows accounts that have no password.
@@ -32,9 +32,9 @@ A simple desktop app for Windows, macOS and Linux that shows which of your compu
 
 Your device list stays on your computer. The app does not store passwords, remembers the identity of each computer and warns you if it changes. The private SSH key it creates never leaves your computer. The app sends no data about you or your devices to any online service. It only asks GitHub whether there is a new version. It contacts the devices you add. It contacts the other addresses in your private home network (SSH port only) when you start a search, and at most every 15 minutes while a device you added is missing, to see whether it has a new address. During a search it also reads the open SSH connections and, on Linux, the login history of this computer. This information stays on your computer.
 
-### Phones
+### Phones and tablets
 
-Once you connect a phone, the app serves a small page on port 48215, only to private addresses in your network and only while the app is running. Files go directly from the phone to your computer. Everything except the page itself is encrypted with a key that is only in the QR code (XChaCha20-Poly1305). You confirm every phone on the computer, and a phone only sees what you put out for it.
+Once you connect a mobile device, the app serves a small page on port 48215, only to private addresses in your network and only while the app is running. Files go directly from the device to your computer. Everything except the page itself is encrypted with a key that is only in the QR code (XChaCha20-Poly1305). You confirm every device on the computer, and a device only sees what you put out for it.
 
 The page is loaded over plain HTTP, because browsers do not trust certificates of computers at home. This keeps out people who listen on your network or do not have the QR code. It does not protect against someone who can change traffic in your network while you open the page. Use it on networks you trust.
 

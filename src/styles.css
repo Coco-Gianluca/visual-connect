@@ -210,7 +210,10 @@ dialog label small { font-weight: 400; }
 .two { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 20px; }
 .two > section { padding: 26px; border-radius: 16px; display: flex; flex-direction: column; gap: 16px; }
 .two ul { margin: 0; padding: 0; list-style: none; }
-.two li b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap; }
+.two li { flex-wrap: nowrap; }
+.two li > div { flex: 1 1 0; }
+.two li b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.two li .link { flex: none; }
 .pair-page section:first-child { align-items: center; justify-content: center; background: var(--soft); text-align: center; }
 .qr { width: min(100%, 360px); aspect-ratio: 1; padding: 10px; border-radius: 14px; background: #fff; }
 .qr svg { display: block; width: 100%; }
@@ -228,10 +231,24 @@ dialog label small { font-weight: 400; }
 .give small, .give .link { color: #cfe5de; }
 .give li { border-color: #2f6d60; }
 .give :focus-visible { outline-color: #fff; }
-.drop { flex: 1 0 170px; padding: 20px; border: 2px dashed #8fb5aa; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.drop { padding: 14px 18px; border: 2px dashed #8fb5aa; border-radius: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .drop.over { background: #0f5c4d; border-style: solid; }
 .drop .big { padding: 0 24px; }
 .got { background: var(--panel); }
 .place { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .place > div { flex: 1 1 200px; }
 .files .title > button { margin-left: auto; }
+.give h3 { margin: 0; font-size: 18px; }
+.give .top, .got .top { align-items: center; }
+/* Passt alles ins Fenster, scrollen nur die beiden Listen. */
+@media (min-width: 860px) and (min-height: 680px) {
+  .app.fixed { height: 100%; }
+  .fixed .phone-page { flex: 1 1 0; min-height: 520px; padding: 24px 32px; gap: 18px; }
+  .fixed .two { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .fixed .two > section { min-height: 0; padding: 20px 24px; gap: 12px; }
+  .fixed .two > section > * { flex: none; }
+  .fixed .two ul { flex: 1 1 0; min-height: 0; padding-right: 12px; overflow-y: auto; }
+}
+article.mobile button { margin-top: auto; }
+.online.away { color: var(--muted); }
+.online.away i { border: 2px solid var(--muted); background: none; }

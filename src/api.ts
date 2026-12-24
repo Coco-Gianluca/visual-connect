@@ -111,11 +111,11 @@ export const openLink = (url: string) => invoke<void>("open_link", { url });
 export const applySettings = (english: boolean, background: boolean) => invoke<void>("apply_settings", { english, background });
 export const trayStatus = (title: string, lines: string[]) => invoke<void>("tray_status", { title, lines });
 
-// ---------- Smartphones ----------
+// ---------- Mobilgeräte ----------
 
 export interface Received { id: string; name: string; size: number; path: string | null; text: string | null; time: number }
 export interface Phone {
-  id: string; name: string; connected: boolean; lastSeen: number; folder: string;
+  id: string; name: string; system: string; connected: boolean; lastSeen: number; folder: string;
   items: { id: string; name: string; size: number; text: string | null; taken: boolean }[];
   received: Received[]; uploads: { name: string; size: number; done: number }[];
 }
@@ -127,4 +127,5 @@ export const phoneAnswer = (allow: boolean, known: string | null, name: string) 
 export const phoneRemove = (id: string) => invoke<void>("phone_remove", { id });
 export const phoneOffer = (id: string, paths: string[], text: string | null) => invoke<void>("phone_offer", { id, paths, text });
 export const phoneForget = (item: string) => invoke<void>("phone_forget", { item });
+export const phoneClear = (id: string, received: boolean) => invoke<void>("phone_clear", { id, received });
 export const phoneOpen = (id: string, item: string | null) => invoke<void>("phone_open", { id, item });

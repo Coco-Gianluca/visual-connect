@@ -1,4 +1,4 @@
-//! Smartphones im Heimnetz. Das Handy öffnet im Browser eine Seite, die dieser Computer ausliefert.
+//! Handys und Tablets im Heimnetz. Das Gerät öffnet im Browser eine Seite, die dieser Computer ausliefert.
 //!
 //! Die Seite selbst ist nicht geheim. Alles andere läuft über eine einzige Adresse und ist mit einem
 //! Schlüssel verschlüsselt, der nur im QR-Code steht. Beim ersten Mal muss der Mensch am Computer das
@@ -27,7 +27,9 @@ const PAIR_TIME: Duration = Duration::from_secs(5 * 60);
 /// So lange nach der letzten Nachricht gilt ein Handy noch als verbunden. Es meldet sich alle drei Sekunden.
 const ALIVE: Duration = Duration::from_secs(12);
 const CHUNK: usize = 2 * 1024 * 1024;
-const FOLDER: &str = "Visual Connect Smartphone";
+const FOLDER: &str = "Visual Connect Mobile";
+/// So hiess der Ordner in 0.7.0.
+const OLD_FOLDER: &str = "Visual Connect Smartphone";
 const REST: &str = ".visual-connect-";
 const MAX_RECEIVED: usize = 100;
 
@@ -47,6 +49,9 @@ struct Phone {
     name: String,
     #[serde(default)]
     last_seen: u64,
+    /// «Android», «iPhone» oder «iPad», soweit der Browser es verrät.
+    #[serde(default)]
+    system: String,
     /// Liegt für das Handy bereit.
     #[serde(default)]
     items: Vec<Item>,
@@ -158,6 +163,7 @@ pub struct Info {
 struct PhoneInfo {
     id: String,
     name: String,
+    system: String,
     connected: bool,
     last_seen: u64,
     folder: String,
@@ -285,15 +291,31 @@ impl Phones {
         notify: Box<dyn Fn(Event) + Send + Sync>,
     ) -> Arc<Self> {
         let file = config.join("phones.json");
-        let saved: Saved = std::fs::read(&file).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+        let mut saved: Saved = std::fs::read(&file).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+        let (old, new) = (downloads.join(OLD_FOLDER), downloads.join(FOLDER));
+        // Ist gerade eine Datei daraus offen, klappt es unter Windows erst beim nächsten Start.
+        let moved = old.is_dir() && !new.exists() && std::fs::rename(&old, &new).is_ok();
+        let folder = if old.is_dir() && !new.exists() { old.clone() } else { new.clone() };
+        if moved {
+            let paths = saved.received.iter_mut().map(|r| &mut r.path);
+            let paths = paths.chain(saved.phones.iter_mut().flat_map(|p| &mut p.items).map(|i| &mut i.path));
+            for path in paths.flatten() {
+                if let Ok(rest) = path.strip_prefix(&old) {
+                    *path = new.join(rest);
+                }
+            }
+        }
         let me = Phones {
             inner: Mutex::new(Inner { saved, ..Default::default() }),
             file,
-            folder: downloads.join(FOLDER),
+            folder,
             computer,
             assets,
             notify,
         };
+        if moved {
+            me.save(&me.lock());
+        }
         me.clean_up();
         Arc::new(me)
     }
@@ -339,6 +361,7 @@ impl Phones {
             .map(|p| PhoneInfo {
                 id: p.id.clone(),
                 name: p.name.clone(),
+                system: p.system.clone(),
                 connected: inner.sessions.get(&p.id).and_then(|s| s.alive).is_some_and(|t| t.elapsed() < ALIVE),
                 last_seen: p.last_seen,
                 folder: self.folder.join(&p.name).to_string_lossy().into_owned(),
@@ -394,7 +417,7 @@ impl Phones {
     /// `known` ist ein Handy, das es schon gibt. Sonst entsteht mit `name` ein neues.
     pub fn answer(&self, allow: bool, known: Option<String>, name: &str) -> Result<Option<String>, String> {
         let mut inner = self.lock();
-        let gone = || tr!("Das Handy wartet nicht mehr. Zeige einen neuen Code.", "The phone is no longer waiting. Show a new code.");
+        let gone = || tr!("Das Gerät wartet nicht mehr. Zeige einen neuen Code.", "The device is no longer waiting. Show a new code.");
         if inner.pair.as_ref().is_none_or(|p| p.request.is_none() || p.answer.is_some()) {
             return Err(gone());
         }
@@ -403,11 +426,13 @@ impl Phones {
             return Ok(None);
         }
         let key = B64.encode(random::<32>());
+        let system = inner.pair.as_ref().and_then(|p| p.request.as_ref()).map(|r| r.system.clone()).unwrap_or_default();
         let phone = if let Some(id) = known {
             inner.sessions.remove(&id);
             let p = inner.saved.phones.iter_mut().find(|p| p.id == id).ok_or_else(gone)?;
             // Ein neuer Schlüssel. Der alte gilt ab jetzt nicht mehr.
             p.key = key;
+            p.system = system;
             p.clone()
         } else {
             let name = name.trim();
@@ -415,9 +440,9 @@ impl Phones {
                 return Err(tr!("Dieser Name geht nicht. Nimm einen kurzen Namen ohne Sonderzeichen.", "This name does not work. Choose a short name without special characters."));
             }
             if inner.saved.phones.iter().any(|p| p.name.to_lowercase() == name.to_lowercase()) {
-                return Err(tr!("«{name}» gibt es schon. Wähle es oben aus oder nimm einen anderen Namen.", "“{name}” already exists. Select it above or choose another name."));
+                return Err(tr!("«{name}» gibt es schon. Nimm einen anderen Namen, oder klicke auf «Dieses Gerät war schon einmal verbunden».", "“{name}” already exists. Choose another name, or click “This device was connected before”."));
             }
-            let p = Phone { id: B64.encode(random::<16>()), key, name: name.into(), last_seen: 0, items: vec![] };
+            let p = Phone { id: B64.encode(random::<16>()), key, name: name.into(), last_seen: 0, system, items: vec![] };
             inner.saved.phones.push(p.clone());
             p
         };
@@ -449,7 +474,7 @@ impl Phones {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let meta = std::fs::metadata(&path).map_err(|e| tr!("«{name}» lässt sich nicht lesen: {e}", "“{name}” cannot be read: {e}"))?;
             if !meta.is_file() {
-                return Err(tr!("«{name}» ist ein Ordner. Ans Handy gehen nur einzelne Dateien.", "“{name}” is a folder. Only single files can be sent to a phone."));
+                return Err(tr!("«{name}» ist ein Ordner. An Mobilgeräte gehen nur einzelne Dateien.", "“{name}” is a folder. Only single files can be sent to a mobile device."));
             }
             items.push(Item { id: B64.encode(random::<9>()), name, size: meta.len(), path: Some(path), text: None, taken: false });
         }
@@ -473,6 +498,17 @@ impl Phones {
             p.items.retain(|i| i.id != item);
         }
         inner.saved.received.retain(|r| r.id != item);
+        self.save(&inner);
+    }
+
+    /// Leert eine der beiden Listen eines Geräts.
+    pub fn clear(&self, id: &str, received: bool) {
+        let mut inner = self.lock();
+        if received {
+            inner.saved.received.retain(|r| r.phone != id);
+        } else if let Some(p) = inner.saved.phones.iter_mut().find(|p| p.id == id) {
+            p.items.clear();
+        }
         self.save(&inner);
     }
 
@@ -575,10 +611,17 @@ impl Phones {
             let session = inner.sessions.entry(id.to_string()).or_default();
             let woke = session.alive.is_none_or(|t| t.elapsed() >= ALIVE);
             if op == "open" {
+                let system: String = text("system").chars().take(20).collect();
                 let token = B64.encode(random::<16>());
                 session.tokens.push_back(token.clone());
                 if session.tokens.len() > 4 {
                     session.tokens.pop_front();
+                }
+                // Geräte aus 0.7.0 haben diese Angabe noch nicht.
+                let phone = inner.saved.phones.iter_mut().find(|p| p.id == id);
+                if let Some(p) = phone.filter(|p| !system.is_empty() && p.system != system) {
+                    p.system = system;
+                    self.save(&inner);
                 }
                 return Ok((json!({ "token": token, "computer": self.computer, "chunk": CHUNK }), vec![]));
             }
@@ -591,10 +634,15 @@ impl Phones {
                 session.tokens.clear();
             }
             session.alive = Some(Instant::now());
-            if woke {
-                if let Some(p) = inner.saved.phones.iter_mut().find(|p| p.id == id) {
-                    p.last_seen = inbox::now();
-                }
+            let now = inbox::now();
+            let mut keep = false;
+            if let Some(p) = inner.saved.phones.iter_mut().find(|p| p.id == id) {
+                keep = now / 60_000 != p.last_seen / 60_000;
+                p.last_seen = now;
+            }
+            // Einmal pro Minute genügt, damit die Zeit auch nach einem Neustart stimmt.
+            if keep {
+                self.save(&inner);
             }
             woke
         };
@@ -621,6 +669,20 @@ impl Phones {
             "start" => self.upload_start(id, &text("name"), number("size"), number("modified")).map(|v| (v, vec![])),
             "chunk" => self.upload_chunk(id, &text("upload"), number("offset"), body).map(|v| (v, vec![])),
             "get" => self.read_item(id, &text("item"), number("offset")),
+            // Ohne `item` alles, was schon abgeholt ist. Dateien werden dabei nie gelöscht.
+            "forget" => {
+                let mut inner = self.lock();
+                if let Some(p) = inner.saved.phones.iter_mut().find(|p| p.id == id) {
+                    match head["item"].as_str() {
+                        Some(item) => p.items.retain(|i| i.id != item),
+                        None => p.items.retain(|i| !i.taken),
+                    }
+                }
+                self.save(&inner);
+                drop(inner);
+                self.changed();
+                Ok((json!({}), vec![]))
+            }
             "taken" => {
                 let mut inner = self.lock();
                 let phone = inner.saved.phones.iter_mut().find(|p| p.id == id);
@@ -648,7 +710,7 @@ impl Phones {
 
     /// Kennt der Computer die Datei schon von einem Unterbruch her, geht es dort weiter.
     fn upload_start(&self, phone: &str, name: &str, size: u64, modified: u64) -> Result<Value, String> {
-        let dir = self.folder_of(phone).ok_or_else(|| tr!("Der Ordner für dieses Handy lässt sich nicht erstellen.", "The folder for this phone cannot be created."))?;
+        let dir = self.folder_of(phone).ok_or_else(|| tr!("Der Ordner für dieses Gerät lässt sich nicht erstellen.", "The folder for this device cannot be created."))?;
         let name = clean_name(name);
         let key = (name.clone(), size, modified);
         let mut inner = self.lock();
@@ -728,7 +790,7 @@ impl Phones {
             Ok(l) => l,
             Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", 0))
                 .await
-                .map_err(|e| tr!("Die Seite für das Handy lässt sich nicht starten: {e}", "The page for the phone cannot be started: {e}"))?,
+                .map_err(|e| tr!("Die Seite für Mobilgeräte lässt sich nicht starten: {e}", "The page for mobile devices cannot be started: {e}"))?,
         };
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         {
@@ -972,6 +1034,56 @@ mod tests {
         let get = |offset| c.ask(&p, json!({ "op": "get", "item": list[0]["id"], "offset": offset }), &[]).1;
         assert_eq!([get(0), get(CHUNK)].concat(), big);
         assert!(c.ask(&p, json!({ "op": "get", "item": "/etc/passwd", "offset": 0 }), &[]).0["error"].is_string());
+    }
+
+    #[test]
+    fn lists_can_be_tidied_from_both_sides() {
+        let d = tempfile::tempdir().unwrap();
+        let p = phones(d.path());
+        let (a, b) = (joined(&p, None, "Fold6"), joined(&p, None, "iPad"));
+        let (ida, idb) = (B64.encode(a.id), B64.encode(b.id));
+        for text in ["eins", "zwei", "drei"] {
+            p.offer(&ida, &[], Some(text.into())).unwrap();
+        }
+        p.offer(&idb, &[], Some("bleibt".into())).unwrap();
+        let list = |c: &Client| c.ask(&p, json!({ "op": "list" }), &[]).0["items"].as_array().unwrap().clone();
+        // Ein Gerät kommt nicht an die Liste eines anderen.
+        b.ask(&p, json!({ "op": "forget", "item": list(&a)[0]["id"] }), &[]);
+        assert_eq!(list(&a).len(), 3);
+        a.ask(&p, json!({ "op": "forget", "item": list(&a)[0]["id"] }), &[]);
+        a.ask(&p, json!({ "op": "taken", "item": list(&a)[0]["id"] }), &[]);
+        a.ask(&p, json!({ "op": "forget" }), &[]);
+        assert_eq!(list(&a).len(), 1);
+        assert_eq!(list(&a)[0]["text"], "eins");
+        send(&p, &a, "x.txt", b"x");
+        send(&p, &b, "x.txt", b"x");
+        p.clear(&ida, true);
+        p.clear(&ida, false);
+        let info = p.info(None);
+        assert_eq!((info.phones[0].items.len(), info.phones[0].received.len()), (0, 0));
+        assert_eq!((info.phones[1].items.len(), info.phones[1].received.len()), (1, 1));
+        assert!(d.path().join(FOLDER).join("Fold6/x.txt").exists());
+    }
+
+    #[test]
+    fn old_folder_is_renamed_once() {
+        let d = tempfile::tempdir().unwrap();
+        let p = phones(d.path());
+        let c = joined(&p, None, "Fold6");
+        send(&p, &c, "Foto.jpg", b"x");
+        assert_eq!(p.info(None).phones[0].system, "Android");
+        // Zurück auf den Stand von 0.7.0.
+        std::fs::rename(d.path().join(FOLDER), d.path().join(OLD_FOLDER)).unwrap();
+        let json = std::fs::read_to_string(d.path().join("phones.json")).unwrap();
+        let json = json.replace(FOLDER, OLD_FOLDER).replace("\"system\": \"Android\",", "");
+        std::fs::write(d.path().join("phones.json"), json).unwrap();
+        let p = phones(d.path());
+        let item = p.info(None).phones[0].received[0].id.clone();
+        assert_eq!(p.received_path(&item).unwrap(), d.path().join(FOLDER).join("Fold6/Foto.jpg"));
+        assert!(p.received_path(&item).unwrap().exists() && !d.path().join(OLD_FOLDER).exists());
+        assert_eq!(p.info(None).phones[0].system, "");
+        c.ask(&p, json!({ "op": "open", "system": "Android" }), &[]);
+        assert_eq!(p.info(None).phones[0].system, "Android");
     }
 
     #[test]

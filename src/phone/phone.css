@@ -43,3 +43,7 @@ nav { flex: none; display: flex; gap: 6px; padding: 10px 14px calc(12px + env(sa
 nav button { flex: 1; min-height: 52px; border: 0; border-radius: 10px; background: none; color: #fff; }
 nav button[aria-pressed=true] { background: #fff; color: #0b3a30; }
 nav :focus-visible, header :focus-visible { outline-color: #fff; }
+.line { align-items: center; }
+.plain { min-height: 44px; padding: 0; border: 0; background: none; }
+.wide { width: 100%; margin-top: 8px; }
+.words > div { flex-basis: 100%; }

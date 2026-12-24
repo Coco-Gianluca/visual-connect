@@ -311,7 +311,7 @@ fn computer_name() -> String {
     dns_lookup::get_hostname().ok().and_then(|n| n.split('.').next().map(String::from)).unwrap_or_default()
 }
 
-// ---------- Smartphones ----------
+// ---------- Mobilgeräte ----------
 
 type PhoneState<'a> = State<'a, Arc<Phones>>;
 
@@ -352,6 +352,11 @@ fn phone_offer(phones: PhoneState<'_>, id: String, paths: Vec<String>, text: Opt
 #[tauri::command(async)]
 fn phone_forget(phones: PhoneState<'_>, item: String) {
     phones.forget(&item);
+}
+
+#[tauri::command(async)]
+fn phone_clear(phones: PhoneState<'_>, id: String, received: bool) {
+    phones.clear(&id, received);
 }
 
 /// Öffnet Bilder, Videos und Dokumente. Alles andere wird nur im Ordner gezeigt, damit nichts versehentlich startet.
@@ -473,6 +478,7 @@ fn main() {
             phone_remove,
             phone_offer,
             phone_forget,
+            phone_clear,
             phone_open
         ])
         .build(tauri::generate_context!())
