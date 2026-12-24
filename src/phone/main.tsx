@@ -295,7 +295,7 @@ function Ready({ item, channel, onRemove }: { item: Item; channel: Channel; onRe
     setPercent(null);
   }
   return (
-    <li className={item.text === null ? "ready" : "ready words"}>
+    <li className="ready words">
       <div><b>{item.text ?? item.name}</b><small role="status">{note || (percent !== null ? `${percent} %` : url ? t("Geladen. Tippe auf «Speichern».", "Loaded. Tap “Save”.") : item.text ? "" : size(item.size) + (item.taken ? t(", schon abgeholt", ", already collected") : ""))}</small></div>
       {item.text !== null ? <TextButtons text={item.text} onUse={taken} />
         : url ? <a className="button" href={url} download={item.name}>{t("Speichern", "Save")}</a>
