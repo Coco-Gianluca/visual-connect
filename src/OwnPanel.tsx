@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { copy, ownChange, ownInfo, type Own, type OwnTask } from "./api";
+import { t } from "./i18n";
 
 interface Props { checkedAt: number; allowed: number; agentName: string; onSsh: (on: boolean) => void }
 
@@ -27,7 +28,7 @@ export default function OwnPanel({ checkedAt, allowed, agentName, onSsh }: Props
     running.current = true;
     setConfirm(false);
     setError("");
-    setBusy(task === "install" ? "Wird installiert …" : "Bestätige die Abfrage …");
+    setBusy(task === "install" ? t("Wird installiert …", "Installing …") : t("Bestätige die Abfrage …", "Confirm the request …"));
     try {
       setOwn(await ownChange(task));
     } catch (e) {
@@ -38,49 +39,49 @@ export default function OwnPanel({ checkedAt, allowed, agentName, onSsh }: Props
     setBusy("");
   }
 
-  if (!own) return <section className="own" aria-label="Dieser Computer"><h2>Dieser Computer</h2><p className="muted">Wird geprüft …</p></section>;
+  if (!own) return <section className="own" aria-label={t("Dieser Computer", "This computer")}><h2>{t("Dieser Computer", "This computer")}</h2><p className="muted">{t("Wird geprüft …", "Checking …")}</p></section>;
 
   const on = own.ssh === "on";
   const address = own.address ? (own.user ? `${own.user}@${own.address}` : own.address) : "";
-  const access = allowed === 0 ? "" : allowed === 1 ? "1 Computer darf auf diesen zugreifen." : `${allowed} Computer dürfen auf diesen zugreifen.`;
+  const access = allowed === 0 ? "" : allowed === 1 ? t("1 Computer darf auf diesen zugreifen.", "1 computer may access this one.") : t(`${allowed} Computer dürfen auf diesen zugreifen.`, `${allowed} computers may access this one.`);
   return (
-    <section className={on ? "own on" : "own"} aria-label="Dieser Computer">
+    <section className={on ? "own on" : "own"} aria-label={t("Dieser Computer", "This computer")}>
       <div className="top">
-        <div><h2>Dieser Computer</h2><span className="muted">{[own.name, own.os].filter(Boolean).join(", ")}</span></div>
-        <div className="state" role="status"><i aria-hidden="true" />{own.ssh === "missing" ? "SSH ist nicht installiert" : on ? "SSH ist eingeschaltet" : "SSH ist ausgeschaltet"}</div>
+        <div><h2>{t("Dieser Computer", "This computer")}</h2><span className="muted">{[own.name, own.os].filter(Boolean).join(", ")}</span></div>
+        <div className="state" role="status"><i aria-hidden="true" />{own.ssh === "missing" ? t("SSH ist nicht installiert", "SSH is not installed") : on ? t("SSH ist eingeschaltet", "SSH is on") : t("SSH ist ausgeschaltet", "SSH is off")}</div>
       </div>
       <div className="pair">
         <div>
-          <b>Deine Adresse{own.network ? ` im ${own.network}` : ""}</b>
+          <b>{t("Deine Adresse", "Your address")}{own.network ? t(` im ${own.network}`, ` on ${own.network === "WLAN" ? "Wi-Fi" : "LAN"}`) : ""}</b>
           {address ? (
             <button className="address" onClick={() => copy(address).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1800); }, (e) => setError(String(e)))}>
-              <span>{address}</span><em>{copied ? "Kopiert" : "Kopieren"}</em>
+              <span>{address}</span><em>{copied ? t("Kopiert", "Copied") : t("Kopieren", "Copy")}</em>
             </button>
-          ) : <p className="muted">Gerade mit keinem Netzwerk verbunden</p>}
+          ) : <p className="muted">{t("Gerade mit keinem Netzwerk verbunden", "Not connected to a network right now")}</p>}
         </div>
-        {!own.canSwitch ? <button onClick={() => change("on")}>In den Einstellungen umschalten</button>
-          : own.ssh === "missing" ? <button className="primary" disabled={!!busy} onClick={() => change("install")}>{busy || "SSH installieren"}</button>
-          : on ? <button className="switch" disabled={!!busy} onClick={() => setConfirm(true)}>{busy || "SSH ausschalten"}</button>
-          : <button className="primary" disabled={!!busy} onClick={() => change("on")}>{busy || "SSH einschalten"}</button>}
+        {!own.canSwitch ? <button onClick={() => change("on")}>{t("In den Systemeinstellungen umschalten", "Change in System Settings")}</button>
+          : own.ssh === "missing" ? <button className="primary" disabled={!!busy} onClick={() => change("install")}>{busy || t("SSH installieren", "Install SSH")}</button>
+          : on ? <button className="switch" disabled={!!busy} onClick={() => setConfirm(true)}>{busy || t("SSH ausschalten", "Turn SSH off")}</button>
+          : <button className="primary" disabled={!!busy} onClick={() => change("on")}>{busy || t("SSH einschalten", "Turn SSH on")}</button>}
       </div>
       {confirm && on && (
         <div className="ask">
-          <div><b>SSH wirklich ausschalten?</b> Danach kann sich niemand mehr neu mit diesem Computer verbinden{agentName ? `, auch ${agentName} nicht` : ""}.</div>
-          <div className="row"><button className="dark" onClick={() => change("off")}>Ausschalten</button><button onClick={() => setConfirm(false)}>Abbrechen</button></div>
+          <div><b>{t("SSH wirklich ausschalten?", "Really turn SSH off?")}</b> {t(`Danach kann sich niemand mehr neu mit diesem Computer verbinden${agentName ? `, auch ${agentName} nicht` : ""}.`, `After that, nobody can connect to this computer any more${agentName ? `, not even ${agentName}` : ""}.`)}</div>
+          <div className="row"><button className="dark" onClick={() => change("off")}>{t("Ausschalten", "Turn off")}</button><button onClick={() => setConfirm(false)}>{t("Abbrechen", "Cancel")}</button></div>
         </div>
       )}
       {own.autostart !== null && own.ssh !== "missing" && (
         <label className="check">
           <input type="checkbox" checked={own.autostart} disabled={!!busy} onChange={() => change(own.autostart ? "autostartOff" : "autostartOn")} />
-          SSH beim Start des Computers automatisch einschalten
+          {t("SSH beim Start des Computers automatisch einschalten", "Turn SSH on automatically when the computer starts")}
         </label>
       )}
       {error && <p className="warn" role="alert">{error}</p>}
       <p className="muted">
-        {own.ssh === "missing" ? "Ohne SSH kann sich kein anderer Computer mit diesem verbinden. Die Installation braucht Internet und dauert ein paar Minuten."
-          : on ? access || "Andere Computer können sich mit Benutzername und Passwort oder mit einem Schlüssel anmelden."
-          : `Niemand kann sich mit diesem Computer verbinden. Du selbst erreichst die anderen trotzdem.${access ? ` ${access} Das gilt erst wieder, wenn SSH läuft.` : ""}`}
-        {own.more.length > 0 && ` Weitere Adressen: ${own.more.join(", ")}`}
+        {own.ssh === "missing" ? t("Ohne SSH kann sich kein anderer Computer mit diesem verbinden. Die Installation braucht Internet und dauert ein paar Minuten.", "Without SSH, no other computer can connect to this one. The installation needs internet and takes a few minutes.")
+          : on ? access || t("Andere Computer können sich mit Benutzername und Passwort oder mit einem Schlüssel anmelden.", "Other computers can log in with user name and password or with a key.")
+          : t("Niemand kann sich mit diesem Computer verbinden. Du selbst erreichst die anderen trotzdem.", "Nobody can connect to this computer. You can still reach the others.") + (access ? ` ${access} ${t("Das gilt erst wieder, wenn SSH läuft.", "That only applies again once SSH is running.")}` : "")}
+        {own.more.length > 0 && t(` Weitere Adressen: ${own.more.join(", ")}`, ` Other addresses: ${own.more.join(", ")}`)}
       </p>
     </section>
   );

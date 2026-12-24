@@ -7,6 +7,8 @@
     "core:default",
     "clipboard-manager:allow-write-text",
     "updater:default",
-    "process:allow-restart"
+    "process:allow-restart",
+    "dialog:allow-open",
+    "core:webview:allow-set-webview-zoom"
   ]
 }

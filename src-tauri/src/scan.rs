@@ -105,6 +105,14 @@ fn neighbours(own: &[Ipv4Addr]) -> Vec<Ipv4Addr> {
         .collect()
 }
 
+/// Adressen im Heimnetz, an denen auf diesem Port SSH antwortet, ohne die genannten.
+pub fn answering(port: u16, except: &[String]) -> Vec<String> {
+    let own: Vec<Ipv4Addr> = own_interfaces().into_iter().map(|(_, ip)| ip).collect();
+    let used = resolve_all(except);
+    let targets: Vec<Ipv4Addr> = neighbours(&own).into_iter().filter(|ip| !used.contains(&IpAddr::V4(*ip))).collect();
+    scan(&targets, port).into_iter().map(|c| c.host).collect()
+}
+
 fn scan(targets: &[Ipv4Addr], port: u16) -> Vec<Computer> {
     let mut found = Vec::new();
     for group in targets.chunks(254) {

@@ -29,9 +29,16 @@ fn clean(text: &str) -> Option<String> {
 
 /// Holt den öffentlichen Schlüssel der App auf dem anderen Computer.
 async fn remote_key(sftp: &SftpSession, app_id: &str) -> Option<String> {
+    let dir = remote_app_dir(sftp, app_id).await?;
+    clean(&String::from_utf8_lossy(&sftp.read(format!("{dir}/{KEY_NAME}.pub")).await.ok()?))
+}
+
+/// Der Ordner, in dem die App auf dem anderen Computer ihre Daten hat.
+pub async fn remote_app_dir(sftp: &SftpSession, app_id: &str) -> Option<String> {
     for base in [".config", "Library/Application Support", "AppData/Roaming"] {
-        if let Ok(data) = sftp.read(format!("{base}/{app_id}/{KEY_NAME}.pub")).await {
-            return clean(&String::from_utf8_lossy(&data));
+        let dir = format!("{base}/{app_id}");
+        if sftp.metadata(dir.as_str()).await.is_ok_and(|m| m.is_dir()) {
+            return Some(dir);
         }
     }
     None
@@ -60,9 +67,15 @@ fn user_file(home: &Path) -> PathBuf {
 
 /// Ändert die Datei über eine Zwischendatei, damit sie bei einem Absturz nie halb geschrieben ist.
 fn edit_file(path: &Path, key: &str, options: &str, allow: bool) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("{} lässt sich nicht ändern: {e}", path.display());
+    let fail = |e: std::io::Error| {
+        let path = path.display();
+        tr!("{path} lässt sich nicht ändern: {e}", "{path} cannot be changed: {e}")
+    };
     let old = match std::fs::read(path) {
-        Ok(d) => String::from_utf8(d).map_err(|_| format!("{} hat ein unbekanntes Format und wurde nicht geändert.", path.display()))?,
+        Ok(d) => String::from_utf8(d).map_err(|_| {
+            let path = path.display();
+            tr!("{path} hat ein unbekanntes Format und wurde nicht geändert.", "{path} has an unknown format and was not changed.")
+        })?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(fail(e)),
     };
@@ -125,7 +138,7 @@ pub fn edit_admin_file(kind: &str, blob: &str, allow: bool) -> i32 {
 fn apply(home: &Path, key: &str, allow: bool) -> Result<(), String> {
     #[cfg(windows)]
     if uses_admin_file() {
-        let (kind, blob) = key.split_once(' ').ok_or("Der Schlüssel ist ungültig.")?;
+        let (kind, blob) = key.split_once(' ').ok_or_else(|| tr!("Der Schlüssel ist ungültig.", "The key is not valid."))?;
         return crate::system::as_admin(&[if allow { "allow" } else { "deny" }, kind, blob]);
     }
     apply_for_user(home, key, allow)
@@ -148,11 +161,12 @@ fn apply_for_user(home: &Path, key: &str, allow: bool) -> Result<(), String> {
 }
 
 pub async fn allow(dir: &Path, home: &Path, app_id: &str, c: &Connection) -> Result<(), String> {
-    let key = remote_key(&c.sftp, app_id).await.ok_or(
+    let key = remote_key(&c.sftp, app_id).await.ok_or_else(|| tr!(
         "Auf dem anderen Computer fehlt Visual Connect ab Version 0.6. Installiere und öffne es dort einmal, dann versuche es nochmals.",
-    )?;
+        "The other computer does not have Visual Connect 0.6 or newer. Install it there, open it once and try again."
+    ))?;
     if own_key_line(dir).ok().and_then(|own| clean(&own)).as_deref() == Some(key.as_str()) {
-        return Err("Das ist dieser Computer selbst.".into());
+        return Err(tr!("Das ist dieser Computer selbst.", "That is this computer itself."));
     }
     let (home, k) = (home.to_path_buf(), key.clone());
     tokio::task::spawn_blocking(move || apply(&home, &k, true)).await.map_err(|e| e.to_string())??;

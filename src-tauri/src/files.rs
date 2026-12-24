@@ -1,14 +1,14 @@
 //! Dateien ansehen und in beide Richtungen übertragen.
 use crate::session::Connection;
 use russh_sftp::client::{error::Error as SftpError, SftpSession};
-use russh_sftp::protocol::StatusCode;
+use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt, SeekFrom};
 use tokio::task::JoinSet;
 
 /// Nicht jedes Stück einzeln melden, sonst bremst die Anzeige die Übertragung.
@@ -54,6 +54,9 @@ pub struct Order {
     /// Ordner auf der anderen Seite.
     pub target: String,
     pub overwrite: bool,
+    /// Setzt eine unterbrochene Übertragung fort: Was schon ganz angekommen ist, wird ausgelassen.
+    #[serde(default)]
+    pub resume: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -70,7 +73,8 @@ pub enum Report {
     Done { files: usize, skipped: usize },
     /// Am Ziel gibt es diese Namen schon. Es wurde noch nichts verändert.
     Exists { names: Vec<String> },
-    Cancelled { files: usize },
+    /// Abgebrochen oder unterbrochen. `rest` ist die angefangene Datei am Ziel, mit ihr geht es später weiter.
+    Stopped { files: usize, error: Option<String>, rest: Option<String> },
 }
 
 struct Item {
@@ -79,6 +83,8 @@ struct Item {
     parts: Vec<String>,
     is_dir: bool,
     size: u64,
+    /// Letzte Änderung in Sekunden seit 1970, soweit bekannt.
+    modified: Option<u32>,
 }
 
 fn sort(entries: &mut [Entry]) {
@@ -86,10 +92,12 @@ fn sort(entries: &mut [Entry]) {
 }
 
 fn no_access(path: &str, e: impl std::fmt::Display) -> String {
-    format!("«{path}» lässt sich nicht öffnen: {e}")
+    tr!("«{path}» lässt sich nicht öffnen: {e}", "“{path}” cannot be opened: {e}")
 }
 
-const NOT_FOUND: &str = "Diesen Ordner gibt es hier nicht. Prüfe die Schreibweise.";
+fn not_found() -> String {
+    tr!("Diesen Ordner gibt es hier nicht. Prüfe die Schreibweise.", "This folder does not exist here. Check the spelling.")
+}
 
 // ---------- Dieser Computer ----------
 
@@ -121,9 +129,9 @@ pub fn list_local(path: Option<String>, home: &Path) -> Result<Listing, String> 
     let wanted = path.map_or(Ok(home.to_path_buf()), |p| local_input(&p, home))?;
     // Unter Windows ergäbe `canonicalize` die ungewohnte Form «\\\\?\\C:\\…».
     let full = if cfg!(windows) { std::path::absolute(&wanted) } else { std::fs::canonicalize(&wanted) }
-        .map_err(|_| NOT_FOUND.to_string())?;
+        .map_err(|_| not_found())?;
     let meta = std::fs::metadata(&full).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => NOT_FOUND.to_string(),
+        std::io::ErrorKind::NotFound => not_found(),
         _ => no_access(&full.to_string_lossy(), e),
     })?;
     let (dir, select) = match (meta.is_dir(), full.parent(), full.file_name()) {
@@ -201,7 +209,7 @@ fn remote_input(text: &str) -> String {
 pub async fn list_remote(sftp: &SftpSession, path: Option<String>) -> Result<Listing, String> {
     let wanted = remote_input(path.as_deref().unwrap_or(""));
     let failed = |path: &str, e: SftpError| match &e {
-        SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile => NOT_FOUND.to_string(),
+        SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile => not_found(),
         _ => no_access(path, e),
     };
     let mut path = sftp.canonicalize(wanted.as_str()).await.map_err(|e| failed(&wanted, e))?.to_string();
@@ -374,7 +382,7 @@ pub async fn search_remote(
 // ---------- Übertragen ----------
 
 /// Ein Name vom anderen Computer darf nie aus dem Zielordner hinausführen.
-fn safe_name(name: &str, windows: bool) -> bool {
+pub fn safe_name(name: &str, windows: bool) -> bool {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
         return false;
     }
@@ -396,8 +404,12 @@ fn check_name(name: &str) -> Result<(), String> {
     if safe_name(name, cfg!(windows)) {
         Ok(())
     } else {
-        Err(format!("Der Name «{name}» ist auf diesem Computer nicht erlaubt. Benenne die Datei zuerst um."))
+        Err(tr!("Der Name «{name}» ist auf diesem Computer nicht erlaubt. Benenne die Datei zuerst um.", "The name “{name}” is not allowed on this computer. Rename the file first."))
     }
+}
+
+fn seconds(meta: &std::fs::Metadata) -> Option<u32> {
+    meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs().try_into().ok()
 }
 
 fn local_path(dir: &str, parts: &[String]) -> PathBuf {
@@ -421,7 +433,7 @@ async fn collect(sftp: &SftpSession, o: &Order, cancel: &AtomicBool) -> Result<(
         let name = parts.last().unwrap();
         let top = parts.len() == 1;
         check_name(name)?;
-        let (is_dir, is_file, size, children) = if o.direction == Direction::Send {
+        let (is_dir, is_file, size, modified, children) = if o.direction == Direction::Send {
             let path = local_path(&from, &parts);
             let shown = path.display().to_string();
             let meta = if top { std::fs::metadata(&path) } else { std::fs::symlink_metadata(&path) }
@@ -431,11 +443,12 @@ async fn collect(sftp: &SftpSession, o: &Order, cancel: &AtomicBool) -> Result<(
                 for e in std::fs::read_dir(&path).map_err(|e| no_access(&shown, e))? {
                     let e = e.map_err(|e| no_access(&shown, e))?;
                     children.push(e.file_name().into_string().map_err(|n| {
-                        format!("Der Name «{}» enthält ungültige Zeichen.", n.to_string_lossy())
+                        let n = n.to_string_lossy();
+                        tr!("Der Name «{n}» enthält ungültige Zeichen.", "The name “{n}” contains invalid characters.")
                     })?);
                 }
             }
-            (meta.is_dir(), meta.is_file(), meta.len(), children)
+            (meta.is_dir(), meta.is_file(), meta.len(), seconds(&meta), children)
         } else {
             let path = remote_path(&from, &parts);
             let meta = if top { sftp.metadata(path.as_str()).await } else { sftp.symlink_metadata(path.as_str()).await }
@@ -445,7 +458,7 @@ async fn collect(sftp: &SftpSession, o: &Order, cancel: &AtomicBool) -> Result<(
                 let list = sftp.read_dir(path.as_str()).await.map_err(|e| no_access(&path, e))?;
                 children.extend(list.map(|e| e.file_name().to_string()));
             }
-            (meta.is_dir(), meta.is_regular(), meta.size.unwrap_or(0), children)
+            (meta.is_dir(), meta.is_regular(), meta.size.unwrap_or(0), meta.mtime, children)
         };
         if !is_dir && !is_file {
             skipped += 1;
@@ -456,7 +469,7 @@ async fn collect(sftp: &SftpSession, o: &Order, cancel: &AtomicBool) -> Result<(
             p.push(child);
             todo.push((from.clone(), p));
         }
-        items.push(Item { from, parts, is_dir, size: if is_dir { 0 } else { size } });
+        items.push(Item { from, parts, is_dir, size: if is_dir { 0 } else { size }, modified });
     }
     Ok((items, skipped))
 }
@@ -472,7 +485,8 @@ pub async fn transfer(
         check_name(&s.name)?;
         // Aus der Suche können gleiche Namen aus verschiedenen Ordnern kommen.
         if !seen.insert(s.name.to_lowercase()) {
-            return Err(format!("«{}» ist zweimal ausgewählt, aus verschiedenen Ordnern. Übertrage sie einzeln.", s.name));
+            let name = &s.name;
+            return Err(tr!("«{name}» ist zweimal ausgewählt, aus verschiedenen Ordnern. Übertrage sie einzeln.", "“{name}” is selected twice, from different folders. Transfer them one by one."));
         }
     }
     if !o.overwrite {
@@ -501,7 +515,7 @@ pub async fn transfer(
     let mut last: Option<Instant> = None;
     for item in &items {
         if cancel.load(Ordering::Relaxed) {
-            return Ok(Report::Cancelled { files });
+            return Ok(Report::Stopped { files, error: None, rest: None });
         }
         let name = item.parts.join("/");
         let (local, remote) = match o.direction {
@@ -509,7 +523,7 @@ pub async fn transfer(
             Direction::Fetch => (local_path(&o.target, &item.parts), remote_path(&item.from, &item.parts)),
         };
         if item.is_dir {
-            make_dir(sftp, o.direction, &local, &remote).await.map_err(|e| format!("Der Ordner «{name}» konnte nicht erstellt werden: {e}"))?;
+            make_dir(sftp, o.direction, &local, &remote).await.map_err(|e| tr!("Der Ordner «{name}» konnte nicht erstellt werden: {e}", "The folder “{name}” could not be created: {e}"))?;
             continue;
         }
         let mut tick = |n: u64| {
@@ -520,18 +534,36 @@ pub async fn transfer(
             }
         };
         tick(0);
-        let finished = match o.direction {
-            Direction::Send => send(sftp, &local, &remote, cancel, &mut tick).await,
-            Direction::Fetch => fetch(sftp, &remote, &local, cancel, &mut tick).await,
+        if o.resume && already_there(sftp, o.direction, &local, &remote, item).await {
+            tick(item.size);
+            files += 1;
+            continue;
         }
-        .map_err(|e| format!("«{name}» konnte nicht übertragen werden: {e}. Davor wurden {files} Dateien fertig übertragen."))?;
-        if !finished {
-            return Ok(Report::Cancelled { files });
+        let temp = temp_name(item.parts.last().unwrap(), item.size, item.modified);
+        let (rest, result) = match o.direction {
+            Direction::Send => {
+                let temp = format!("{}/{temp}", remote.rsplit_once('/').map_or("", |(d, _)| d));
+                let r = send(sftp, &local, &remote, &temp, item, cancel, &mut tick).await;
+                (temp, r)
+            }
+            Direction::Fetch => {
+                let temp = local.with_file_name(temp);
+                let r = fetch(sftp, &remote, &local, &temp, item, cancel, &mut tick).await;
+                (temp.to_string_lossy().into_owned(), r)
+            }
+        };
+        match result {
+            Ok(true) => {}
+            Ok(false) => return Ok(Report::Stopped { files, error: None, rest: Some(rest) }),
+            Err(e) => {
+                let error = tr!("«{name}» konnte nicht übertragen werden: {e}.", "“{name}” could not be transferred: {e}.");
+                return Ok(Report::Stopped { files, error: Some(error), rest: Some(rest) });
+            }
         }
         files += 1;
     }
     if cancel.load(Ordering::Relaxed) {
-        return Ok(Report::Cancelled { files });
+        return Ok(Report::Stopped { files, error: None, rest: None });
     }
     Ok(Report::Done { files, skipped })
 }
@@ -549,73 +581,245 @@ async fn make_dir(sftp: &SftpSession, d: Direction, local: &Path, remote: &str) 
     }
 }
 
+const REST: (&str, &str) = (".visual-connect-", ".teil");
+
 /// Während der Übertragung hat die Datei einen Zwischennamen. So bleibt nie eine halbe Datei
 /// unter dem richtigen Namen liegen, und eine alte Datei bleibt bis zum Schluss erhalten.
-fn temp_name() -> String {
-    let n = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    format!(".visual-connect-{n}.teil")
+/// Der Name hängt von der Quelle ab: Nur wenn sie unverändert ist, geht es später damit weiter.
+fn temp_name(name: &str, size: u64, modified: Option<u32>) -> String {
+    let id = format!("{name}\n{size}\n{modified:?}");
+    // FNV-1a: Anders als der Hasher von Rust in jeder Version der App gleich.
+    let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{}{hash:016x}{}", REST.0, REST.1)
+}
+
+fn is_rest(path: &str) -> bool {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
+    name.strip_prefix(REST.0).and_then(|n| n.strip_suffix(REST.1)).is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Löscht eine angefangene Datei, die niemand mehr fortsetzen will.
+pub async fn discard(sftp: Option<&SftpSession>, rest: &str) -> Result<(), String> {
+    if !is_rest(rest) {
+        return Err(tr!("Das ist keine angefangene Datei.", "This is not an unfinished file."));
+    }
+    match sftp {
+        Some(sftp) => drop(sftp.remove_file(rest).await),
+        None => drop(tokio::fs::remove_file(rest).await),
+    }
+    Ok(())
+}
+
+/// Grösse und Änderungsdatum stimmen überein: Diese Datei kam schon beim letzten Mal ganz an.
+async fn already_there(sftp: &SftpSession, d: Direction, local: &Path, remote: &str, item: &Item) -> bool {
+    let there = match d {
+        Direction::Send => sftp.metadata(remote).await.ok().map(|m| (m.size.unwrap_or(0), m.mtime)),
+        Direction::Fetch => std::fs::metadata(local).ok().map(|m| (m.len(), seconds(&m))),
+    };
+    item.modified.is_some() && there == Some((item.size, item.modified))
+}
+
+/// Das Ende einer angefangenen Datei kann nach einem Unterbruch unsicher sein. Darum etwas früher weitermachen.
+fn continue_at(there: Option<u64>, size: u64) -> u64 {
+    match there {
+        Some(n) if n <= size => n.saturating_sub(1024 * 1024),
+        _ => 0,
+    }
 }
 
 async fn send(
     sftp: &SftpSession,
     from: &Path,
     to: &str,
+    temp: &str,
+    item: &Item,
     cancel: &AtomicBool,
     tick: &mut impl FnMut(u64),
 ) -> Result<bool, String> {
-    let dir = to.rsplit_once('/').map_or("", |(d, _)| d);
-    let temp = format!("{dir}/{}", temp_name());
-    let result = async {
-        let mut source = tokio::fs::File::open(from).await.map_err(|e| e.to_string())?;
-        let mut target = sftp.create(temp.as_str()).await.map_err(|e| e.to_string())?;
-        let Some(size) = copy(&mut source, &mut target, cancel, tick).await? else { return Ok(false) };
-        let there = sftp.metadata(temp.as_str()).await.map_err(|e| e.to_string())?.size;
-        if there.is_some_and(|s| s != size) {
-            return Err("Die Grösse stimmt am Ziel nicht".into());
-        }
-        // Ersetzt in einem Schritt, falls der Server das kann.
-        if sftp.posix_rename(temp.as_str(), to).await.unwrap_or(false) {
-            return Ok(true);
-        }
-        if sftp.try_exists(to).await.map_err(|e| e.to_string())? {
-            sftp.remove_file(to).await.map_err(|e| e.to_string())?;
-        }
-        sftp.rename(temp.as_str(), to).await.map_err(|e| e.to_string())?;
-        Ok(true)
+    let there = sftp.metadata(temp).await.ok().and_then(|m| m.size);
+    let start = continue_at(there, item.size);
+    let mut source = tokio::fs::File::open(from).await.map_err(text)?;
+    let mut flags = OpenFlags::CREATE | OpenFlags::WRITE;
+    if start == 0 {
+        flags |= OpenFlags::TRUNCATE;
     }
-    .await;
-    if !matches!(result, Ok(true)) {
-        let _ = sftp.remove_file(temp.as_str()).await;
+    let mut target = sftp.open_with_flags(temp, flags).await.map_err(text)?;
+    source.seek(SeekFrom::Start(start)).await.map_err(text)?;
+    target.seek(SeekFrom::Start(start)).await.map_err(text)?;
+    tick(start);
+    let Some(size) = copy(&mut source, &mut target, cancel, tick).await? else { return Ok(false) };
+    let there = sftp.metadata(temp).await.map_err(text)?.size;
+    if there.is_some_and(|s| s != start + size) {
+        let _ = sftp.remove_file(temp).await;
+        return Err(tr!("Die Grösse stimmt am Ziel nicht", "the size at the destination is wrong"));
     }
-    result
+    if item.modified.is_some() {
+        let time = FileAttributes { atime: item.modified, mtime: item.modified, ..FileAttributes::empty() };
+        let _ = sftp.set_metadata(temp, time).await;
+    }
+    // Ersetzt in einem Schritt, falls der Server das kann.
+    if sftp.posix_rename(temp, to).await.unwrap_or(false) {
+        return Ok(true);
+    }
+    if sftp.try_exists(to).await.map_err(text)? {
+        sftp.remove_file(to).await.map_err(text)?;
+    }
+    sftp.rename(temp, to).await.map_err(text)?;
+    Ok(true)
 }
 
 async fn fetch(
     sftp: &SftpSession,
     from: &str,
     to: &Path,
+    temp: &Path,
+    item: &Item,
     cancel: &AtomicBool,
     tick: &mut impl FnMut(u64),
 ) -> Result<bool, String> {
-    let temp = to.with_file_name(temp_name());
-    let result = async {
-        let mut source = sftp.open(from).await.map_err(|e| e.to_string())?;
-        let expected = source.metadata().await.ok().and_then(|m| m.size);
-        let mut target = tokio::fs::File::create(&temp).await.map_err(|e| e.to_string())?;
-        let Some(size) = copy(&mut source, &mut target, cancel, tick).await? else { return Ok(false) };
-        target.sync_all().await.map_err(|e| e.to_string())?;
-        drop(target);
-        if expected.is_some_and(|s| s != size) {
-            return Err("Die Datei wurde nicht vollständig gelesen".into());
+    let start = continue_at(tokio::fs::metadata(temp).await.ok().map(|m| m.len()), item.size);
+    let mut source = sftp.open(from).await.map_err(text)?;
+    let expected = source.metadata().await.ok().and_then(|m| m.size);
+    let mut target =
+        tokio::fs::OpenOptions::new().create(true).write(true).truncate(start == 0).open(temp).await.map_err(text)?;
+    source.seek(SeekFrom::Start(start)).await.map_err(text)?;
+    target.seek(SeekFrom::Start(start)).await.map_err(text)?;
+    tick(start);
+    let Some(size) = copy(&mut source, &mut target, cancel, tick).await? else { return Ok(false) };
+    target.sync_all().await.map_err(text)?;
+    let there = target.metadata().await.map_err(text)?.len();
+    let target = target.into_std().await;
+    if let Some(s) = item.modified {
+        let _ = target.set_modified(UNIX_EPOCH + Duration::from_secs(s.into()));
+    }
+    drop(target);
+    if there != start + size || expected.is_some_and(|s| s != there) {
+        let _ = tokio::fs::remove_file(temp).await;
+        return Err(tr!("Die Datei wurde nicht vollständig gelesen", "the file was not read completely"));
+    }
+    tokio::fs::rename(temp, to).await.map_err(text)?;
+    Ok(true)
+}
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+// ---------- Ordner verwalten ----------
+
+fn taken(name: &str) -> String {
+    tr!("«{name}» gibt es hier schon.", "“{name}” already exists here.")
+}
+
+/// Ein neuer Name darf auch auf dem anderen Computer keinen Pfad enthalten.
+fn check_new(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if safe_name(name, true) {
+        Ok(name)
+    } else {
+        Err(tr!("Dieser Name geht nicht. Nimm keinen dieser: \\ / : * ? \" < > |", "This name does not work. Avoid: \\ / : * ? \" < > |"))
+    }
+}
+
+pub async fn make_folder(sftp: Option<&SftpSession>, dir: &str, name: &str) -> Result<(), String> {
+    let name = check_new(name)?;
+    match sftp {
+        Some(sftp) => {
+            let path = remote_join(dir, name);
+            if sftp.try_exists(path.as_str()).await.map_err(text)? {
+                return Err(taken(name));
+            }
+            sftp.create_dir(path).await.map_err(|e| no_access(dir, e))
         }
-        tokio::fs::rename(&temp, to).await.map_err(|e| e.to_string())?;
-        Ok(true)
+        None => std::fs::create_dir(Path::new(dir).join(name)).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => taken(name),
+            _ => no_access(dir, e),
+        }),
     }
-    .await;
-    if !matches!(result, Ok(true)) {
-        let _ = tokio::fs::remove_file(&temp).await;
+}
+
+pub async fn rename(sftp: Option<&SftpSession>, dir: &str, old: &str, new: &str) -> Result<(), String> {
+    let new = check_new(new)?;
+    if old == new {
+        return Ok(());
     }
-    result
+    // Nur Gross und Klein zu ändern soll auch dort gehen, wo beides das Gleiche ist.
+    let same = old.to_lowercase() == new.to_lowercase();
+    match sftp {
+        Some(sftp) => {
+            let to = remote_join(dir, new);
+            if !same && sftp.try_exists(to.as_str()).await.map_err(text)? {
+                return Err(taken(new));
+            }
+            sftp.rename(remote_join(dir, old), to).await.map_err(|e| no_access(old, e))
+        }
+        None => {
+            let to = Path::new(dir).join(new);
+            if !same && to.symlink_metadata().is_ok() {
+                return Err(taken(new));
+            }
+            std::fs::rename(Path::new(dir).join(old), to).map_err(|e| no_access(old, e))
+        }
+    }
+}
+
+/// Auf diesem Computer kommt alles in den Papierkorb.
+pub fn trash_local(items: &[Source]) -> Result<(), String> {
+    for s in items {
+        if !safe_name(&s.name, false) {
+            return Err(taken(&s.name));
+        }
+    }
+    trash::delete_all(items.iter().map(|s| Path::new(&s.dir).join(&s.name)))
+        .map_err(|e| tr!("Das liess sich nicht in den Papierkorb legen: {e}", "Could not move this to the trash: {e}"))
+}
+
+/// Auf dem anderen Computer gibt es über SSH keinen Papierkorb: Es wird endgültig gelöscht.
+/// Verknüpfungen werden entfernt, aber nie verfolgt.
+pub async fn delete_remote(sftp: &SftpSession, items: &[Source]) -> Result<(), String> {
+    for s in items {
+        if !safe_name(&s.name, false) {
+            return Err(not_found());
+        }
+        let mut todo = vec![(remote_join(&s.dir, &s.name), false)];
+        while let Some((path, emptied)) = todo.pop() {
+            let failed = |e: SftpError| tr!("«{path}» liess sich nicht löschen: {e}", "“{path}” could not be deleted: {e}");
+            if emptied {
+                sftp.remove_dir(path.as_str()).await.map_err(failed)?;
+            } else if sftp.symlink_metadata(path.as_str()).await.map_err(failed)?.is_dir() {
+                let children: Vec<_> = sftp.read_dir(path.as_str()).await.map_err(failed)?.map(|e| e.file_name().to_string()).collect();
+                todo.push((path.clone(), true));
+                todo.extend(children.iter().map(|n| (remote_join(&path, n), false)));
+            } else {
+                sftp.remove_file(path.as_str()).await.map_err(failed)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Dropped {
+    pub dir: String,
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+}
+
+/// Was in die App gezogen oder im Dateifenster ausgewählt wurde.
+pub fn describe(paths: &[String]) -> Vec<Dropped> {
+    let one = |p: &String| {
+        let path = Path::new(p);
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Dropped {
+            dir: path.parent()?.to_str()?.into(),
+            name: path.file_name()?.to_str()?.into(),
+            is_dir: meta.is_dir(),
+            size: if meta.is_dir() { 0 } else { meta.len() },
+        })
+    };
+    paths.iter().filter_map(one).collect()
 }
 
 /// Gibt die Anzahl Bytes zurück, oder nichts, wenn abgebrochen wurde.
@@ -675,7 +879,7 @@ mod tests {
         assert!(l.path.ends_with("Ordner"));
         assert_eq!(l.select.as_deref(), Some("Datei.txt"));
         assert!(l.entries[0].modified.is_some());
-        assert_eq!(list_local(Some("~/Nichts".into()), d.path()).unwrap_err(), NOT_FOUND);
+        assert_eq!(list_local(Some("~/Nichts".into()), d.path()).unwrap_err(), not_found());
     }
 
     #[test]
@@ -702,6 +906,33 @@ mod tests {
         }
         let (hits, found) = run("viele", false, &|| true);
         assert_eq!((hits.len(), found.capped), (MAX_HITS, true));
+    }
+
+    #[tokio::test]
+    async fn manages_local_folders() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().to_str().unwrap();
+        make_folder(None, dir, " Neu ").await.unwrap();
+        assert!(make_folder(None, dir, "Neu").await.unwrap_err().contains("gibt es hier schon"));
+        assert!(make_folder(None, dir, "../x").await.is_err());
+        std::fs::write(d.path().join("a.txt"), "a").unwrap();
+        assert!(rename(None, dir, "a.txt", "Neu").await.is_err());
+        rename(None, dir, "a.txt", "A.txt").await.unwrap();
+        assert_eq!(describe(&[d.path().join("A.txt").to_str().unwrap().into(), "/gibt/es/nicht".into()]).len(), 1);
+        assert!(discard(None, d.path().join("A.txt").to_str().unwrap()).await.is_err());
+        let rest = d.path().join(temp_name("x", 3, None));
+        std::fs::write(&rest, "x").unwrap();
+        discard(None, rest.to_str().unwrap()).await.unwrap();
+        assert!(!rest.exists());
+    }
+
+    #[test]
+    fn continues_only_unchanged_sources() {
+        assert_eq!(temp_name("a", 1, Some(2)), temp_name("a", 1, Some(2)));
+        assert_ne!(temp_name("a", 1, Some(2)), temp_name("a", 1, Some(3)));
+        assert_eq!(continue_at(Some(5 << 20), 9 << 20), 4 << 20);
+        assert_eq!(continue_at(Some(9), 5), 0);
+        assert_eq!(continue_at(None, 5), 0);
     }
 
     #[test]

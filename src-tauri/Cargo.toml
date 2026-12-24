@@ -1,13 +1,13 @@
 [package]
 name = "visual-connect"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
@@ -19,6 +19,16 @@ russh = { version = "0.66", default-features = false, features = ["ring", "flate
 russh-sftp = "4"
 tokio = { version = "1", features = ["fs", "io-util", "sync", "time", "net", "rt-multi-thread", "macros"] }
 getrandom = "0.3"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+http-body-util = "0.1.5"
+chacha20poly1305 = "0.10"
+trash = "5.4.2"
+base64 = "0.23.1"
+qrcode = { version = "0.15.0", default-features = false }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
 
 [dev-dependencies]
 tempfile = "3"

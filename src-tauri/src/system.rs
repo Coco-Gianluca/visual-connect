@@ -29,16 +29,18 @@ pub fn code(program: &str, args: &[&str]) -> Option<i32> {
     command(program, args).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?.code()
 }
 
-const CANCELLED: &str = "Du hast die Abfrage abgebrochen. Es wurde nichts geändert.";
+fn cancelled() -> String {
+    tr!("Du hast die Abfrage abgebrochen. Es wurde nichts geändert.", "You cancelled the request. Nothing was changed.")
+}
 
 /// Führt ein festes Skript als root aus. Das Passwort fragt das System selbst ab.
 #[cfg(target_os = "linux")]
 pub fn as_root(script: &str) -> Result<(), String> {
     match code("pkexec", &["/bin/sh", "-c", script]) {
         Some(0) => Ok(()),
-        Some(126) => Err(CANCELLED.into()),
-        Some(127) | None => Err("Dieses System kann nicht nach Administratorrechten fragen (pkexec fehlt oder ist nicht eingerichtet).".into()),
-        Some(n) => Err(format!("Das System hat die Änderung nicht ausgeführt (Code {n}).")),
+        Some(126) => Err(cancelled()),
+        Some(127) | None => Err(tr!("Dieses System kann nicht nach Administratorrechten fragen (pkexec fehlt oder ist nicht eingerichtet).", "This system cannot ask for administrator rights (pkexec is missing or not set up).")),
+        Some(n) => Err(tr!("Das System hat die Änderung nicht ausgeführt (Code {n}).", "The system did not make the change (code {n}).")),
     }
 }
 
@@ -55,8 +57,11 @@ pub fn as_admin(task: &[&str]) -> Result<(), String> {
     );
     match powershell(&script) {
         Some(0) => Ok(()),
-        Some(126) => Err(CANCELLED.into()),
-        n => Err(format!("Windows hat die Änderung nicht ausgeführt (Code {}).", n.unwrap_or(-1))),
+        Some(126) => Err(cancelled()),
+        n => {
+            let n = n.unwrap_or(-1);
+            Err(tr!("Windows hat die Änderung nicht ausgeführt (Code {n}).", "Windows did not make the change (code {n})."))
+        }
     }
 }
 

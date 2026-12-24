@@ -75,7 +75,7 @@ async fn live_login_key_and_files() {
     let order = |direction, local: &Path, overwrite| {
         let local = local.to_str().unwrap().to_string();
         let (dir, target) = if direction == Direction::Send { (local, home.clone()) } else { (home.clone(), local) };
-        Order { direction, sources: vec![Source { dir, name: "Fotos".into() }], target, overwrite }
+        Order { direction, sources: vec![Source { dir, name: "Fotos".into() }], target, overwrite, resume: false }
     };
     let go = AtomicBool::new(false);
     let mut last = 0;
@@ -145,19 +145,63 @@ async fn live_login_key_and_files() {
         }
     }
 
-    // Abbrechen: Die alte Datei bleibt ganz, und es bleibt kein Rest liegen.
-    let r = files::transfer(&c.sftp, &order(Direction::Fetch, back.path(), true), &go, |p| {
-        if p.done_bytes > 1_000_000 { go.store(true, Ordering::Relaxed) }
-    }).await.unwrap();
-    assert!(matches!(r, Report::Cancelled { .. }), "{r:?}");
-    assert_eq!(std::fs::read(back.path().join("Fotos/Sommer Ü/gross.bin")).unwrap(), big);
-    let rest = |l: files::Listing| l.entries.iter().any(|e| e.name.ends_with(".teil"));
-    assert!(!rest(files::list_local(Some(back.path().join("Fotos/Sommer Ü").to_str().unwrap().into()), dir).unwrap()));
-    go.store(false, Ordering::Relaxed);
-    files::transfer(&c.sftp, &order(Direction::Send, from.path(), true), &go, |p| {
-        if p.done_bytes > 1_000_000 { go.store(true, Ordering::Relaxed) }
-    }).await.unwrap();
-    assert!(!rest(files::list_remote(&c.sftp, Some(format!("{home}/Fotos/Sommer Ü"))).await.unwrap()));
+    // Abbrechen und fortsetzen: Die alte Datei bleibt ganz, und es geht nicht von vorne los.
+    for d in [Direction::Fetch, Direction::Send] {
+        let changed: Vec<u8> = big.iter().map(|b| b ^ d as u8 ^ 0x55).collect();
+        let source = if d == Direction::Send { from.path() } else { back.path() };
+        std::fs::write(source.join("Fotos/Sommer Ü/gross.bin"), &changed).unwrap();
+        let local = if d == Direction::Send { from.path() } else { back.path() };
+        go.store(false, Ordering::Relaxed);
+        let r = files::transfer(&c.sftp, &order(d, local, true), &go, |p| {
+            if p.done_bytes > 3_000_000 { go.store(true, Ordering::Relaxed) }
+        }).await.unwrap();
+        let Report::Stopped { error: None, rest: Some(rest), .. } = r else { panic!("{r:?}") };
+        go.store(false, Ordering::Relaxed);
+        let mut first = None;
+        let again = Order { resume: true, ..order(d, local, true) };
+        let r = files::transfer(&c.sftp, &again, &go, |p| {
+            if p.done_bytes > 3 { first.get_or_insert(p.done_bytes); }
+        }).await.unwrap();
+        assert!(matches!(r, Report::Done { .. }), "{r:?}");
+        assert!(first.unwrap() > 1_500_000, "{first:?}");
+        // Nochmals fortsetzen überträgt nichts mehr, und der Rest ist weg.
+        files::transfer(&c.sftp, &again, &go, |_| {}).await.unwrap();
+        let side = (d == Direction::Send).then_some(&c.sftp);
+        files::discard(side, &rest).await.unwrap();
+        assert!(files::discard(side, "/etc/passwd").await.is_err());
+    }
+    let there = c.sftp.read(format!("{home}/Fotos/Sommer Ü/gross.bin")).await.unwrap();
+    assert_eq!(there, std::fs::read(from.path().join("Fotos/Sommer Ü/gross.bin")).unwrap());
+    let l = files::list_remote(&c.sftp, Some(format!("{home}/Fotos/Sommer Ü"))).await.unwrap();
+    assert!(!l.entries.iter().any(|e| e.name.ends_with(".teil")));
+
+    // Ordner verwalten. Eine Verknüpfung wird entfernt, ihr Ziel bleibt.
+    let ftp = Some(&c.sftp);
+    files::make_folder(ftp, &home, "Neu").await.unwrap();
+    assert!(files::make_folder(ftp, &home, "Neu").await.is_err());
+    assert!(files::rename(ftp, &home, "Neu", "Fotos").await.is_err());
+    files::rename(ftp, &home, "Neu", "Alt").await.unwrap();
+    // OpenSSH erwartet hier zuerst das Ziel.
+    c.sftp.symlink(format!("{home}/Fotos"), format!("{home}/Alt/link")).await.unwrap();
+    c.sftp.create_dir(format!("{home}/Alt/tief")).await.unwrap();
+    files::delete_remote(&c.sftp, &[Source { dir: home.clone(), name: "Alt".into() }]).await.unwrap();
+    assert!(!c.sftp.try_exists(format!("{home}/Alt")).await.unwrap());
+    assert!(c.sftp.try_exists(format!("{home}/Fotos/null.txt")).await.unwrap());
+
+    // Text schicken.
+    crate::inbox::send(&c, app_id, "Test", "https://example.com ü").await.unwrap();
+    let box_ = format!("{home}/.config/{app_id}/inbox");
+    let name = files::list_remote(&c.sftp, Some(box_.clone())).await.unwrap().entries[0].name.clone();
+    assert!(name.ends_with(".json"));
+    assert!(String::from_utf8(c.sftp.read(format!("{box_}/{name}")).await.unwrap()).unwrap().contains("example.com ü"));
+
+    // Neue Adresse: nur der Computer mit der gleichen Kennung zählt.
+    let old = std::fs::read_to_string(dir.join("known_hosts")).unwrap().replace("127.0.0.1", "10.9.9.9");
+    std::fs::write(dir.join("known_hosts"), &old).unwrap();
+    let port = login().port;
+    assert_eq!(session::find_moved(dir, dir, "10.9.9.8", port, &["127.0.0.1".into()]).await, None);
+    assert_eq!(session::find_moved(dir, dir, "10.9.9.9", port, &["127.0.0.1".into()]).await.as_deref(), Some("127.0.0.1"));
+    connected(attempt(dir, None, None).await);
 
     // Ein anderer Computer unter der gleichen Adresse.
     let l = login();

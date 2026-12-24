@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Device } from "./api";
+import { t } from "./i18n";
 
 const SYSTEMS = ["Windows", "macOS", "Linux"];
 
@@ -34,39 +35,39 @@ export default function DeviceDialog({ device, onSave, onDelete, onClose }: Prop
   return (
     <dialog ref={ref} onClose={onClose} aria-labelledby="dlg-title">
       <form onSubmit={submit}>
-        <h2 id="dlg-title">{device ? "Gerät bearbeiten" : "Gerät hinzufügen"}</h2>
-        <label>Adresse
-          <input required autoFocus value={form.host} onChange={set("host")} placeholder="z. B. 192.168.1.24"
-            pattern="\s*(ssh\s+)?[^\s\-\/][^\s\/]*\s*" title="Eine IP-Adresse oder ein Name ohne Leerzeichen" />
+        <h2 id="dlg-title">{device ? t("Gerät bearbeiten", "Edit device") : t("Gerät hinzufügen", "Add device")}</h2>
+        <label>{t("Adresse", "Address")}
+          <input required autoFocus value={form.host} onChange={set("host")} placeholder={t("z. B. 192.168.1.24", "e.g. 192.168.1.24")}
+            pattern="\s*(ssh\s+)?[^\s\-\/][^\s\/]*\s*" title={t("Eine IP-Adresse oder ein Name ohne Leerzeichen", "An IP address or a name without spaces")} />
         </label>
-        <label>Name in der App
-          <input value={form.name} onChange={set("name")} placeholder="z. B. Werkstatt-PC" />
+        <label>{t("Name in der App", "Name in the app")}
+          <input value={form.name} onChange={set("name")} placeholder={t("z. B. Werkstatt-PC", "e.g. Workshop PC")} />
         </label>
-        <label>Benutzername auf diesem Gerät
+        <label>{t("Benutzername auf diesem Gerät", "User name on this device")}
           <input value={form.user} onChange={set("user")} autoCapitalize="none" spellCheck={false} />
         </label>
         <details>
-          <summary>Woher weiss ich den Benutzernamen?</summary>
-          <p>Öffne auf dem anderen Computer das Terminal (bei Windows die PowerShell) und tippe <b>whoami</b>. Bei Windows brauchst du nur den Teil nach dem Schrägstrich.</p>
+          <summary>{t("Woher weiss ich den Benutzernamen?", "How do I find the user name?")}</summary>
+          <p>{t("Öffne auf dem anderen Computer das Terminal (bei Windows die PowerShell) und tippe whoami. Bei Windows brauchst du nur den Teil nach dem Schrägstrich.", "Open the terminal on the other computer (PowerShell on Windows) and type whoami. On Windows you only need the part after the slash.")}</p>
         </details>
-        <label>Betriebssystem
+        <label>{t("Betriebssystem", "Operating system")}
           <select value={form.os} onChange={set("os")}>
-            <option value="">Automatisch erkennen, falls möglich</option>
+            <option value="">{t("Automatisch erkennen, falls möglich", "Detect automatically if possible")}</option>
             {systems.map((s) => <option key={s}>{s}</option>)}
           </select>
         </label>
         <details open={form.port !== "22" || undefined}>
-          <summary>Erweitert</summary>
+          <summary>{t("Erweitert", "Advanced")}</summary>
           <label>Port
             <input type="number" min={1} max={65535} required value={form.port} onChange={set("port")} />
           </label>
         </details>
         <div className="row">
-          <button className="primary">Speichern</button>
-          <button type="button" onClick={onClose}>Abbrechen</button>
+          <button className="primary">{t("Speichern", "Save")}</button>
+          <button type="button" onClick={onClose}>{t("Abbrechen", "Cancel")}</button>
           {device && (
             <button type="button" className="danger" onClick={() => (sure ? onDelete(device.id) : setSure(true))}>
-              {sure ? "Wirklich entfernen?" : "Entfernen"}
+              {sure ? t("Wirklich entfernen?", "Really remove?") : t("Entfernen", "Remove")}
             </button>
           )}
         </div>

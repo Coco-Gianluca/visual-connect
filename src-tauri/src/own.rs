@@ -66,7 +66,7 @@ pub fn info() -> Own {
 
 /// Fragt das System, welche eigene Adresse es für Verbindungen nach aussen nimmt.
 /// Bei UDP wird dafür nichts gesendet.
-fn primary_address() -> Option<IpAddr> {
+pub fn primary_address() -> Option<IpAddr> {
     let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
     socket.connect("192.0.2.1:9").ok()?;
     let ip = socket.local_addr().ok()?.ip();
@@ -169,11 +169,10 @@ fn wait_until(on: bool) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(300));
     }
     Err(if on {
-        "SSH wurde gestartet, antwortet aber nicht. Vielleicht benutzt es einen anderen Port als 22."
+        tr!("SSH wurde gestartet, antwortet aber nicht. Vielleicht benutzt es einen anderen Port als 22.", "SSH was started but does not answer. It may use a port other than 22.")
     } else {
-        "SSH antwortet immer noch. Vielleicht läuft ein zweiter SSH-Server."
-    }
-    .into())
+        tr!("SSH antwortet immer noch. Vielleicht läuft ein zweiter SSH-Server.", "SSH still answers. A second SSH server may be running.")
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -231,7 +230,7 @@ pub fn autostart(on: bool) -> Result<(), String> {
 #[cfg(windows)]
 pub fn install() -> Result<(), String> {
     system::as_admin(&["install"])?;
-    service().map(|_| ()).ok_or_else(|| "Windows hat den SSH-Server nicht installiert. Bist du mit dem Internet verbunden?".into())
+    service().map(|_| ()).ok_or_else(|| tr!("Windows hat den SSH-Server nicht installiert. Bist du mit dem Internet verbunden?", "Windows did not install the SSH server. Are you connected to the internet?"))
 }
 
 #[cfg(target_os = "macos")]

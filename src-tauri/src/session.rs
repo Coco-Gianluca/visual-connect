@@ -116,7 +116,58 @@ impl client::Handler for Client {
 }
 
 fn text(e: impl std::fmt::Display) -> String {
-    format!("Die Verbindung hat nicht geklappt: {e}")
+    tr!("Die Verbindung hat nicht geklappt: {e}", "The connection did not work: {e}")
+}
+
+/// Merkt sich nur, wie sich ein Computer ausweist, und bricht dann ab.
+struct Peek(Arc<Mutex<Option<PublicKey>>>);
+
+impl client::Handler for Peek {
+    type Error = russh::Error;
+
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        if let PublicKeyOrCertificate::PublicKey { key, .. } = key {
+            *self.0.lock().unwrap() = Some(key.clone());
+        }
+        Ok(false)
+    }
+}
+
+async fn host_key(host: &str, port: u16) -> Option<PublicKey> {
+    let seen = Arc::new(Mutex::new(None));
+    let look = async {
+        let stream = tokio::net::TcpStream::connect((host, port)).await.ok()?;
+        let _ = client::connect_stream(Arc::new(client::Config::default()), stream, Peek(seen.clone())).await;
+        Some(())
+    };
+    let _ = timeout(Duration::from_secs(6), look).await;
+    let key = seen.lock().unwrap().take();
+    key
+}
+
+/// Sucht unter `hosts` den Computer, der früher unter `old` erreichbar war. Es zählt nur seine Kennung,
+/// angemeldet wird nirgends. Gibt es keinen oder mehrere Treffer, bleibt alles, wie es ist.
+pub async fn find_moved(dir: &Path, home: &Path, old: &str, port: u16, hosts: &[String]) -> Option<String> {
+    let files = [dir.join(KNOWN_NAME), home.join(".ssh/known_hosts")];
+    let known: Vec<PublicKey> = files
+        .iter()
+        .flat_map(|f| known_hosts::known_host_keys_path(old, port, f).unwrap_or_default())
+        .map(|(_, k)| k)
+        .collect();
+    if known.is_empty() {
+        return None;
+    }
+    let mut hits = vec![];
+    for host in hosts {
+        if let Some(key) = host_key(host, port).await {
+            if known.iter().any(|k| k.key_data() == key.key_data()) {
+                hits.push((host.clone(), key));
+            }
+        }
+    }
+    let [(host, key)] = &hits[..] else { return None };
+    remember(host, port, key, &files[0]).ok()?;
+    Some(host.clone())
 }
 
 /// Baut die verschlüsselte Verbindung auf, noch ohne Anmeldung.
@@ -144,12 +195,12 @@ async fn open(
         tokio::net::TcpStream::connect((login.host.as_str(), login.port)),
     )
     .await
-    .map_err(|_| "Der Computer antwortet nicht. Ist er eingeschaltet und im gleichen Netzwerk?".to_string())?
+    .map_err(|_| tr!("Der Computer antwortet nicht. Ist er eingeschaltet und im gleichen Netzwerk?", "The computer does not answer. Is it switched on and on the same network?"))?
     .map_err(|e| match e.kind() {
         std::io::ErrorKind::ConnectionRefused => {
-            "Der Computer ist erreichbar, aber SSH ist wahrscheinlich ausgeschaltet.".to_string()
+            tr!("Der Computer ist erreichbar, aber SSH ist wahrscheinlich ausgeschaltet.", "The computer can be reached, but SSH is probably turned off.")
         }
-        _ => "Der Computer ist nicht erreichbar. Ist er eingeschaltet und im gleichen Netzwerk?".to_string(),
+        _ => tr!("Der Computer ist nicht erreichbar. Ist er eingeschaltet und im gleichen Netzwerk?", "The computer cannot be reached. Is it switched on and on the same network?"),
     })?;
     let _ = stream.set_nodelay(true);
     let result = timeout(
@@ -157,7 +208,7 @@ async fn open(
         client::connect_stream(Arc::new(config), stream, client),
     )
     .await
-    .map_err(|_| text("Zeit abgelaufen"))?;
+    .map_err(|_| text(tr!("Zeit abgelaufen", "timed out")))?;
     match result {
         Ok(handle) => Ok(Ok(handle)),
         Err(e) => match stopped.lock().unwrap().take() {
@@ -198,7 +249,7 @@ pub async fn connect(
     }
 
     let channel = handle.channel_open_session().await.map_err(text)?;
-    let no_sftp = |_| "Dieser Computer erlaubt keine Dateiübertragung (SFTP ist ausgeschaltet).".to_string();
+    let no_sftp = |_| tr!("Dieser Computer erlaubt keine Dateiübertragung (SFTP ist ausgeschaltet).", "This computer does not allow file transfer (SFTP is turned off).");
     channel.request_subsystem(true, "sftp").await.map_err(|_| no_sftp(()))?;
     let config = russh_sftp::client::Config { request_timeout_secs: 30, ..Default::default() };
     let sftp = SftpSession::new_with_config(channel.into_stream(), config).await.map_err(|_| no_sftp(()))?;
@@ -325,7 +376,7 @@ fn own_key(dir: &Path) -> Result<PrivateKey, String> {
     let _guard = ONE.lock().map_err(|e| e.to_string())?;
     let path = dir.join(KEY_NAME);
     if path.exists() {
-        return load_secret_key(&path, None).map_err(|e| format!("Der Schlüssel der App ist nicht lesbar: {e}"));
+        return load_secret_key(&path, None).map_err(|e| tr!("Der Schlüssel der App ist nicht lesbar: {e}", "The key of the app cannot be read: {e}"));
     }
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
@@ -364,7 +415,7 @@ fn missing(e: &SftpError) -> bool {
 /// Trägt den öffentlichen Schlüssel ein und prüft mit einer neuen Verbindung, ob er wirklich passt.
 /// Bestehende Einträge werden nie überschrieben, nur ergänzt.
 pub async fn setup_key(dir: &Path, home: &Path, c: &Connection) -> Result<(), String> {
-    let fail = |e: SftpError| format!("Der Schlüssel konnte nicht eingerichtet werden: {e}");
+    let fail = |e: SftpError| tr!("Der Schlüssel konnte nicht eingerichtet werden: {e}", "The key could not be set up: {e}");
     let key = own_key(dir)?;
     let line = key.public_key().to_openssh().map_err(|e| e.to_string())?;
     let rights = |mode| FileAttributes { permissions: Some(mode), ..FileAttributes::empty() };
@@ -400,12 +451,12 @@ pub async fn setup_key(dir: &Path, home: &Path, c: &Connection) -> Result<(), St
     }
 
     let Ok(mut test) = open(dir, home, &c.login, None).await? else {
-        return Err("Der Schlüssel konnte nicht geprüft werden.".into());
+        return Err(tr!("Der Schlüssel konnte nicht geprüft werden.", "The key could not be checked."));
     };
     if try_key(&mut test, &c.login.user, key).await? {
         Ok(())
     } else {
-        Err("Der Computer nimmt den neuen Schlüssel nicht an. Du kannst dich weiterhin mit dem Passwort anmelden.".into())
+        Err(tr!("Der Computer nimmt den neuen Schlüssel nicht an. Du kannst dich weiterhin mit dem Passwort anmelden.", "The computer does not accept the new key. You can still log in with the password."))
     }
 }
 
